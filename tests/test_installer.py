@@ -112,12 +112,29 @@ class TestDiskPlanner(unittest.TestCase):
         self.assertNotIn("sgdisk", joined)
         self.assertNotIn("parted", joined)
         self.assertIn("mkfs.btrfs -f -L VEYRA_ROOT /dev/nvme0n1p5", joined)
-        for subvol in ("@", "@home", "@snapshots", "@log", "@pkg"):
+        for subvol in ("@", "@home", "@snapshots", "@log", "@pkg", "@home_snapshots"):
             self.assertIn(f"btrfs subvolume create /mnt/{subvol}", joined)
             self.assertIn(f"{BTRFS_MOUNT_OPTS},subvol={subvol}", joined)
         self.assertIn("mount /dev/nvme0n1p1 /mnt/boot", joined)
         self.assertIn('SUBVOLUME="/"', plan.snapper_config)
         self.assertIn('FSTYPE="btrfs"', plan.snapper_config)
+        self.assertIsNotNone(plan.snapper_home_config)
+        assert plan.snapper_home_config is not None
+        self.assertIn('SUBVOLUME="/home"', plan.snapper_home_config)
+        self.assertIn('NUMBER_LIMIT="10"', plan.snapper_home_config)
+        self.assertIn('TIMELINE_LIMIT_HOURLY="3"', plan.snapper_home_config)
+        self.assertIn('TIMELINE_LIMIT_DAILY="5"', plan.snapper_home_config)
+
+    def test_disk_plan_can_disable_home_snapshots(self) -> None:
+        plan = build_disk_plan(
+            mode="dual-boot",
+            efi_partition="/dev/nvme0n1p1",
+            root_partition="/dev/nvme0n1p5",
+            enable_home_snapshots=False,
+        )
+        joined = "\n".join(plan.formatted_commands())
+        self.assertNotIn("@home_snapshots", joined)
+        self.assertIsNone(plan.snapper_home_config)
 
     def test_full_disk_plan_creates_gpt_esp_and_btrfs(self) -> None:
         plan = build_disk_plan(mode="full-disk", target_disk="/dev/nvme0n1")
@@ -261,6 +278,11 @@ class TestInstallerEndToEnd(unittest.TestCase):
 
         self.assertFalse(plan["disk"]["format_efi"])
         self.assertIn("/mnt/etc/snapper/configs/root", plan["files_to_write"])
+        self.assertIn("/mnt/etc/snapper/configs/home", plan["files_to_write"])
+        self.assertEqual(
+            plan["files_to_write"]["/mnt/etc/conf.d/snapper"],
+            'SNAPPER_CONFIGS="root home"\n',
+        )
         self.assertIn("/mnt/boot/limine/limine.conf", plan["files_to_write"])
         self.assertIn("/mnt/etc/greetd/config.toml", plan["files_to_write"])
         self.assertIn(

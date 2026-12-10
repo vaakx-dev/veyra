@@ -137,6 +137,7 @@ def build_install_plan(
     locale = str(config.get("locale") or "en_US.UTF-8")
     keymap = str(config.get("keymap") or "us")
     requested_apps = [str(item) for item in (config.get("apps") or [])]
+    enable_home_snapshots = bool(config.get("home_snapshots", True))
 
     hw = _resolve_hardware(config, hardware)
     base_packages = load_base_packages(repo_root)
@@ -150,6 +151,7 @@ def build_install_plan(
         efi_partition=efi_partition,
         root_partition=root_partition,
         mount_root=mount_root,
+        enable_home_snapshots=enable_home_snapshots,
     )
 
     root_uuid = _detect_root_uuid(
@@ -183,6 +185,8 @@ def build_install_plan(
     )
     environment_content = "".join(f"{key}={value}\n" for key, value in hw.env_vars.items())
 
+    snapper_configs = "root home" if disk_plan.snapper_home_config else "root"
+
     files_to_write: dict[str, str] = {
         f"{mount_root}/etc/hostname": f"{hostname}\n",
         f"{mount_root}/etc/hosts": hosts_content,
@@ -191,11 +195,13 @@ def build_install_plan(
         f"{mount_root}/etc/sudoers.d/10-wheel": "%wheel ALL=(ALL:ALL) ALL\n",
         f"{mount_root}/etc/greetd/config.toml": greetd_config,
         f"{mount_root}/etc/snapper/configs/root": disk_plan.snapper_config,
-        f"{mount_root}/etc/conf.d/snapper": 'SNAPPER_CONFIGS="root"\n',
+        f"{mount_root}/etc/conf.d/snapper": f'SNAPPER_CONFIGS="{snapper_configs}"\n',
         f"{mount_root}/boot/limine/limine.conf": bootloader.limine_conf,
         f"{mount_root}/usr/local/bin/limine-snapper-sync": bootloader.snapper_sync_script,
         f"{mount_root}/etc/pacman.d/hooks/95-limine-snapper-sync.hook": bootloader.pacman_hook,
     }
+    if disk_plan.snapper_home_config:
+        files_to_write[f"{mount_root}/etc/snapper/configs/home"] = disk_plan.snapper_home_config
     if environment_content:
         files_to_write[f"{mount_root}/etc/environment"] = environment_content
 

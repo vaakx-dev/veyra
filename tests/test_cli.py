@@ -269,6 +269,52 @@ class VeyraCliTestCase(unittest.TestCase):
         self.assertEqual(broken.returncode, 1)
         self.assertIn("[fail] config.json", broken.stdout)
 
+    def test_snapshot_commands_dry_run(self) -> None:
+        list_root = self.run_cli("snapshot", "list", "--dry-run")
+        self.assertEqual(list_root.returncode, 0, list_root.stderr)
+        self.assertEqual(list_root.stdout.strip(), "snapper -c root list")
+
+        list_home_json = self.run_cli("snapshot", "list", "--config", "home", "--json", "--dry-run")
+        self.assertEqual(list_home_json.returncode, 0, list_home_json.stderr)
+        self.assertEqual(list_home_json.stdout.strip(), "snapper --jsonout -c home list")
+
+        create_root = self.run_cli("snapshot", "create", "before-upgrade", "--dry-run")
+        self.assertEqual(create_root.returncode, 0, create_root.stderr)
+        self.assertIn("snapper -c root create --description before-upgrade", create_root.stdout)
+
+        create_home = self.run_cli("snapshot", "create", "home-backup", "--config", "home", "--dry-run")
+        self.assertEqual(create_home.returncode, 0, create_home.stderr)
+        self.assertEqual(create_home.stdout.strip(), "snapper -c home create --description home-backup")
+
+        rollback = self.run_cli("snapshot", "rollback", "42", "--dry-run")
+        self.assertEqual(rollback.returncode, 0, rollback.stderr)
+        self.assertEqual(rollback.stdout.strip(), "snapper rollback 42")
+
+        bad_rollback = self.run_cli("snapshot", "rollback", "abc", "--dry-run")
+        self.assertEqual(bad_rollback.returncode, 1)
+
+        delete_root = self.run_cli("snapshot", "delete", "7", "--dry-run")
+        self.assertEqual(delete_root.returncode, 0, delete_root.stderr)
+        self.assertEqual(delete_root.stdout.strip(), "snapper -c root delete 7")
+
+        delete_home = self.run_cli("snapshot", "delete", "9", "--config", "home", "--dry-run")
+        self.assertEqual(delete_home.returncode, 0, delete_home.stderr)
+        self.assertEqual(delete_home.stdout.strip(), "snapper -c home delete 9")
+
+        bad_config = self.run_cli("snapshot", "list", "--config", "var", "--dry-run")
+        self.assertEqual(bad_config.returncode, 1)
+
+    def test_space_start_with_snapshot_dry_run(self) -> None:
+        created = self.run_cli("space", "create", "agent-snap")
+        self.assertEqual(created.returncode, 0, created.stderr)
+
+        started = self.run_cli("space", "start", "agent-snap", "--snapshot", "--dry-run")
+        self.assertEqual(started.returncode, 0, started.stderr)
+        lines = [line for line in started.stdout.splitlines() if line.strip()]
+        self.assertGreaterEqual(len(lines), 3)
+        self.assertIn("snapper -c root create --description veyra-space:agent-snap", lines[0])
+        self.assertTrue(any("wayvnc" in line for line in lines[1:]))
+
 
 if __name__ == "__main__":
     unittest.main()

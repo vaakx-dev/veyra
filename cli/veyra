@@ -1079,17 +1079,40 @@ def cmd_space(args: list[str]) -> int:
             return 0
 
         if action == "start":
-            remaining, dry_run = split_dry_run(rest)
-            if len(remaining) != 1 or remaining[0].startswith("-"):
-                print("Usage: veyra space start <name> [--dry-run]", file=sys.stderr)
+            take_snapshot = False
+            dry_run = False
+            positionals = []
+            for token in rest:
+                if token == "--snapshot":
+                    take_snapshot = True
+                elif token == "--dry-run":
+                    dry_run = True
+                elif token.startswith("-"):
+                    print(f"Unknown option: {token}", file=sys.stderr)
+                    return 1
+                else:
+                    positionals.append(token)
+            if len(positionals) != 1:
+                print("Usage: veyra space start <name> [--snapshot] [--dry-run]", file=sys.stderr)
                 return 1
-            result = space_manager.start_space(remaining[0], dry_run=dry_run)
+            space_name = positionals[0]
             if dry_run:
+                result = space_manager.start_space(space_name, dry_run=True)
+                if take_snapshot:
+                    rc = create_snapshot(f"veyra-space:{space_name}", config_name="root", dry_run=True)
+                    if rc != 0:
+                        return rc
                 comp = result["compositor"]
                 vnc = result["wayvnc"]
                 print(f"{format_env_prefix(comp['env'])} {format_command(comp['command'])}")
                 print(f"{format_env_prefix(vnc['env'])} {format_command(vnc['command'])}")
                 return 0
+            if take_snapshot:
+                space_manager.get_space(space_name)
+                rc = create_snapshot(f"veyra-space:{space_name}", config_name="root", dry_run=False)
+                if rc != 0:
+                    return rc
+            result = space_manager.start_space(space_name, dry_run=False)
             space = result["space"]
             state_label = "already running" if result.get("already_running") else "started"
             print(
@@ -1244,9 +1267,146 @@ def cmd_space(args: list[str]) -> int:
 
     print(
         "Usage: veyra space [list [--json] | create <name> [--width W] [--height H] [--start] | "
-        "start <name> | stop <name> | destroy <name> [--force] | attach <name> [--fullscreen] | "
+        "start <name> [--snapshot] | stop <name> | destroy <name> [--force] | attach <name> [--fullscreen] | "
         "exec <name> -- <cmd...> | screenshot <name> [output] | "
         "input <name> <type|key|move|click> [args...] | clipboard <name> <get|set> [text]]",
+        file=sys.stderr,
+    )
+    return 1
+
+
+SNAPSHOT_CONFIGS: tuple[str, ...] = ("root", "home")
+
+
+def find_limine_snapper_sync() -> str | None:
+    found = shutil.which("limine-snapper-sync")
+    if found:
+        return found
+    fallback = Path("/usr/local/bin/limine-snapper-sync")
+    if fallback.is_file():
+        return str(fallback)
+    return None
+
+
+def run_snapshot_command(cmd: list[str], *, dry_run: bool) -> int:
+    if dry_run:
+        print(format_command(cmd))
+        return 0
+    try:
+        proc = subprocess.run(cmd, check=False)
+    except FileNotFoundError:
+        print(f"Missing binary: {cmd[0]}", file=sys.stderr)
+        return 1
+    return proc.returncode
+
+
+def create_snapshot(description: str, *, config_name: str = "root", dry_run: bool = False) -> int:
+    cmd = ["snapper", "-c", config_name, "create", "--description", description]
+    rc = run_snapshot_command(cmd, dry_run=dry_run)
+    if rc != 0:
+        return rc
+    if config_name == "root":
+        sync_bin = find_limine_snapper_sync()
+        if sync_bin:
+            return run_snapshot_command([sync_bin], dry_run=dry_run)
+    return 0
+
+
+def parse_snapshot_flags(
+    tokens: list[str],
+    *,
+    allow_config: bool = True,
+    allow_json: bool = False,
+) -> tuple[list[str], str, bool, bool] | None:
+    config_name = "root"
+    as_json = False
+    dry_run = False
+    positionals: list[str] = []
+    idx = 0
+    while idx < len(tokens):
+        token = tokens[idx]
+        if token == "--dry-run":
+            dry_run = True
+            idx += 1
+        elif allow_json and token == "--json":
+            as_json = True
+            idx += 1
+        elif allow_config and token in ("--config", "-c"):
+            if idx + 1 >= len(tokens):
+                print("Missing value for --config (expected root or home).", file=sys.stderr)
+                return None
+            config_name = tokens[idx + 1]
+            idx += 2
+        elif allow_config and token.startswith("--config="):
+            config_name = token.split("=", 1)[1]
+            idx += 1
+        elif token.startswith("-"):
+            print(f"Unknown option: {token}", file=sys.stderr)
+            return None
+        else:
+            positionals.append(token)
+            idx += 1
+
+    if config_name not in SNAPSHOT_CONFIGS:
+        print(f"Unsupported snapshot config: {config_name} (expected root or home)", file=sys.stderr)
+        return None
+    return positionals, config_name, as_json, dry_run
+
+
+def cmd_snapshot(args: list[str]) -> int:
+    if not args:
+        action = "list"
+        rest: list[str] = []
+    else:
+        action = args[0]
+        rest = args[1:]
+
+    if action == "list":
+        parsed = parse_snapshot_flags(rest, allow_config=True, allow_json=True)
+        if parsed is None:
+            return 1
+        positionals, config_name, as_json, dry_run = parsed
+        if positionals:
+            print("Usage: veyra snapshot list [--config root|home] [--json] [--dry-run]", file=sys.stderr)
+            return 1
+        cmd = ["snapper"]
+        if as_json:
+            cmd.append("--jsonout")
+        cmd.extend(["-c", config_name, "list"])
+        return run_snapshot_command(cmd, dry_run=dry_run)
+
+    if action == "create":
+        parsed = parse_snapshot_flags(rest, allow_config=True, allow_json=False)
+        if parsed is None:
+            return 1
+        positionals, config_name, _, dry_run = parsed
+        description = " ".join(positionals).strip() if positionals else "veyra-manual"
+        return create_snapshot(description, config_name=config_name, dry_run=dry_run)
+
+    if action == "rollback":
+        parsed = parse_snapshot_flags(rest, allow_config=False, allow_json=False)
+        if parsed is None:
+            return 1
+        positionals, _, _, dry_run = parsed
+        if len(positionals) != 1 or not positionals[0].isdigit():
+            print("Usage: veyra snapshot rollback <id> [--dry-run]", file=sys.stderr)
+            return 1
+        return run_snapshot_command(["snapper", "rollback", positionals[0]], dry_run=dry_run)
+
+    if action == "delete":
+        parsed = parse_snapshot_flags(rest, allow_config=True, allow_json=False)
+        if parsed is None:
+            return 1
+        positionals, config_name, _, dry_run = parsed
+        if len(positionals) != 1 or not positionals[0].isdigit():
+            print("Usage: veyra snapshot delete <id> [--config root|home] [--dry-run]", file=sys.stderr)
+            return 1
+        return run_snapshot_command(["snapper", "-c", config_name, "delete", positionals[0]], dry_run=dry_run)
+
+    print(
+        "Usage: veyra snapshot [list [--config root|home] [--json] | "
+        "create [description] [--config root|home] | rollback <id> | "
+        "delete <id> [--config root|home]] [--dry-run]",
         file=sys.stderr,
     )
     return 1
@@ -1340,6 +1500,7 @@ def cmd_help(_args: list[str]) -> int:
         "  update [--dry-run]                       Pull latest repo and re-sync theme\n"
         "  space [list|create|start|stop|destroy|attach|exec|screenshot|input|clipboard]\n"
         "                                           Manage isolated headless Agent Spaces\n"
+        "  snapshot [list|create|rollback|delete]   Manage Btrfs Snapper snapshots (root/home)\n"
         "  doctor                                   Check repo files, JSON, theme, and binaries\n"
         "  help                                     Show this help message"
     )
@@ -1354,6 +1515,7 @@ COMMANDS = {
     "lock": cmd_lock,
     "update": cmd_update,
     "space": cmd_space,
+    "snapshot": cmd_snapshot,
     "doctor": cmd_doctor,
     "help": cmd_help,
     "-h": cmd_help,

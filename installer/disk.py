@@ -15,6 +15,8 @@ BTRFS_SUBVOLUMES: tuple[tuple[str, str], ...] = (
     ("@pkg", "/var/cache/pacman/pkg"),
 )
 
+BTRFS_HOME_SNAPSHOT_SUBVOLUME: tuple[str, str] = ("@home_snapshots", "/home/.snapshots")
+
 BTRFS_MOUNT_OPTS = "noatime,compress=zstd:1"
 
 
@@ -30,6 +32,7 @@ class DiskPlan:
     mount_options: str
     commands: tuple[list[str], ...]
     snapper_config: str
+    snapper_home_config: str | None = None
 
     def formatted_commands(self) -> list[str]:
         return [shlex.join(cmd) for cmd in self.commands]
@@ -46,6 +49,7 @@ class DiskPlan:
             "mount_options": self.mount_options,
             "commands": [list(cmd) for cmd in self.commands],
             "snapper_config": self.snapper_config,
+            "snapper_home_config": self.snapper_home_config,
         }
 
 
@@ -85,12 +89,42 @@ def render_snapper_root_config() -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_snapper_home_config() -> str:
+    lines = [
+        'SUBVOLUME="/home"',
+        'FSTYPE="btrfs"',
+        'QGROUP=""',
+        'SPACE_LIMIT="0.5"',
+        'FREE_LIMIT="0.2"',
+        'ALLOW_USERS=""',
+        'ALLOW_GROUPS="wheel"',
+        'SYNC_ACL="no"',
+        'BACKGROUND_COMPARISON="yes"',
+        'NUMBER_CLEANUP="yes"',
+        'NUMBER_MIN_AGE="1800"',
+        'NUMBER_LIMIT="10"',
+        'NUMBER_LIMIT_IMPORTANT="5"',
+        'TIMELINE_CREATE="yes"',
+        'TIMELINE_CLEANUP="yes"',
+        'TIMELINE_MIN_AGE="1800"',
+        'TIMELINE_LIMIT_HOURLY="3"',
+        'TIMELINE_LIMIT_DAILY="5"',
+        'TIMELINE_LIMIT_WEEKLY="0"',
+        'TIMELINE_LIMIT_MONTHLY="0"',
+        'TIMELINE_LIMIT_YEARLY="0"',
+        'EMPTY_PRE_POST_CLEANUP="yes"',
+        'EMPTY_PRE_POST_MIN_AGE="1800"',
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def build_disk_plan(
     mode: str,
     target_disk: str = "",
     efi_partition: str = "",
     root_partition: str = "",
     mount_root: str = "/mnt",
+    enable_home_snapshots: bool = True,
 ) -> DiskPlan:
     if mode not in ("dual-boot", "full-disk"):
         raise ValueError(f"Unsupported disk mode: {mode}")
@@ -124,18 +158,24 @@ def build_disk_plan(
             ]
         )
 
+    subvolumes = (
+        (*BTRFS_SUBVOLUMES, BTRFS_HOME_SNAPSHOT_SUBVOLUME)
+        if enable_home_snapshots
+        else BTRFS_SUBVOLUMES
+    )
+
     commands.append(["mount", root_partition, mount_base])
-    for subvol, _ in BTRFS_SUBVOLUMES:
+    for subvol, _ in subvolumes:
         commands.append(["btrfs", "subvolume", "create", f"{mount_base}/{subvol}"])
     commands.append(["umount", mount_base])
 
     commands.append(["mount", "-o", f"{BTRFS_MOUNT_OPTS},subvol=@", root_partition, mount_base])
 
-    mount_dirs = [f"{mount_base}{target}" for subvol, target in BTRFS_SUBVOLUMES if subvol != "@"]
+    mount_dirs = [f"{mount_base}{target}" for subvol, target in subvolumes if subvol != "@"]
     mount_dirs.append(f"{mount_base}/boot")
     commands.append(["mkdir", "-p", *mount_dirs])
 
-    for subvol, target in BTRFS_SUBVOLUMES:
+    for subvol, target in subvolumes:
         if subvol == "@":
             continue
         commands.append(
@@ -151,10 +191,11 @@ def build_disk_plan(
         root_partition=root_partition,
         mount_root=mount_base,
         format_efi=format_efi,
-        subvolumes=BTRFS_SUBVOLUMES,
+        subvolumes=subvolumes,
         mount_options=BTRFS_MOUNT_OPTS,
         commands=tuple(commands),
         snapper_config=render_snapper_root_config(),
+        snapper_home_config=render_snapper_home_config() if enable_home_snapshots else None,
     )
 
 
