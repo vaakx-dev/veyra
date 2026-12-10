@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Veyra CLI — manage opt-in apps, theme/config, spaces, updates, and health checks."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG_DIR = REPO_ROOT / "config" / "veyra"
+USER_CONFIG_DIR = Path(os.environ.get("VEYRA_CONFIG_DIR", Path.home() / ".config" / "veyra"))
+CATALOG_PATH = REPO_ROOT / "apps" / "catalog.json"
+PACKAGES_PATH = REPO_ROOT / "base" / "packages.txt"
+
+
+def load_json(path: Path) -> dict[str, Any]:
+    with path.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    result = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = deep_merge(result[key], value)
+        else:
+            result[key] = value
+    return result
+
+
+def load_resolved(filename: str) -> dict[str, Any]:
+    data = load_json(DEFAULT_CONFIG_DIR / filename)
+    user_file = USER_CONFIG_DIR / filename
+    if user_file.is_file():
+        data = deep_merge(data, load_json(user_file))
+    return data
+
+
+def cmd_apps(args: list[str]) -> int:
+    catalog = load_json(CATALOG_PATH)
+    apps: list[dict[str, Any]] = catalog.get("apps", [])
+    action = args[0] if args else "list"
+
+    if action == "list":
+        category_filter = args[1] if len(args) > 1 else None
+        for app in apps:
+            if category_filter and app.get("category") != category_filter:
+                continue
+            status = " [unavailable]" if app.get("method") == "placeholder" else ""
+            print(
+                f"{app['id']:<14} {app['category']:<14} {app['method']:<12} "
+                f"{app['description']}{status}"
+            )
+        return 0
+
+    if action == "info":
+        if len(args) < 2:
+            print("Usage: veyra apps info <app-id>", file=sys.stderr)
+            return 1
+        app = next((a for a in apps if a["id"] == args[1]), None)
+        if not app:
+            print(f"Unknown app: {args[1]}", file=sys.stderr)
+            return 1
+        print(json.dumps(app, indent=2))
+        return 0
+
+    if action == "install":
+        if len(args) < 2:
+            print("Usage: veyra apps install <app-id>", file=sys.stderr)
+            return 1
+        app = next((a for a in apps if a["id"] == args[1]), None)
+        if not app:
+            print(f"Unknown app: {args[1]}", file=sys.stderr)
+            return 1
+        method = app.get("method")
+        if method == "placeholder":
+            print(f"{app['name']} is not available yet: {app['description']}")
+            return 2
+        if method == "pacman":
+            print(f"Install command: sudo pacman -S --needed {app['package']}")
+        elif method == "aur":
+            print(f"Install command: paru -S --needed {app['package']}")
+        elif method == "script":
+            print(f"Install command: {app['command']}")
+        else:
+            print(f"Unsupported install method: {method}", file=sys.stderr)
+            return 1
+        if app.get("notes"):
+            print(f"Note: {app['notes']}")
+        return 0
+
+    print("Usage: veyra apps [list [category] | info <id> | install <id>]", file=sys.stderr)
+    return 1
+
+
+def cmd_theme(args: list[str]) -> int:
+    action = args[0] if args else "show"
+
+    if action == "show":
+        print(json.dumps(load_resolved("theme.json"), indent=2))
+        return 0
+
+    if action == "path":
+        print(f"default: {DEFAULT_CONFIG_DIR / 'theme.json'}")
+        print(f"user:    {USER_CONFIG_DIR / 'theme.json'}")
+        return 0
+
+    if action == "init":
+        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        target = USER_CONFIG_DIR / "theme.json"
+        if target.exists():
+            print(f"Already exists: {target}")
+            return 0
+        shutil.copy2(DEFAULT_CONFIG_DIR / "theme.json", target)
+        print(f"Created user override: {target}")
+        return 0
+
+    print("Usage: veyra theme [show | path | init]", file=sys.stderr)
+    return 1
+
+
+def cmd_space(args: list[str]) -> int:
+    cfg = load_resolved("config.json")
+    default_space = cfg.get("spaces", {}).get("defaultSpace", "main")
+    action = args[0] if args else "list"
+
+    if action == "list":
+        print(f"* {default_space} (default)")
+        print("Agent Spaces full lifecycle (create/switch/rm) is planned for M2.")
+        return 0
+
+    print("Usage: veyra space [list]", file=sys.stderr)
+    return 1
+
+
+def cmd_update(_args: list[str]) -> int:
+    print("Veyra update plan:")
+    print("  1. Pre-update Btrfs snapshot via snapper")
+    print("  2. System packages via pacman -Syu")
+    print("  3. Reload Quickshell configuration")
+    return 0
+
+
+def cmd_doctor(_args: list[str]) -> int:
+    ok = True
+    print("Veyra Doctor\n")
+
+    for label, path in [
+        ("theme.json", DEFAULT_CONFIG_DIR / "theme.json"),
+        ("config.json", DEFAULT_CONFIG_DIR / "config.json"),
+        ("catalog.json", CATALOG_PATH),
+    ]:
+        try:
+            load_json(path)
+            print(f"  [ok]   {label} ({path})")
+        except Exception as exc:
+            print(f"  [fail] {label}: {exc}")
+            ok = False
+
+    if PACKAGES_PATH.is_file():
+        pkgs = [
+            line.strip()
+            for line in PACKAGES_PATH.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        print(f"  [ok]   packages.txt ({len(pkgs)} packages)")
+    else:
+        print(f"  [fail] packages.txt missing ({PACKAGES_PATH})")
+        ok = False
+
+    print("\nRuntime binaries:")
+    for binary in ("niri", "quickshell", "foot", "fish", "micro", "snapper", "limine"):
+        found = shutil.which(binary)
+        tag = "[ok]  " if found else "[miss]"
+        print(f"  {tag} {binary}" + (f" ({found})" if found else ""))
+
+    return 0 if ok else 1
+
+
+def cmd_help(_args: list[str]) -> int:
+    print(
+        "Usage: veyra <command> [args]\n\n"
+        "Commands:\n"
+        "  apps [list|info|install]  Browse or install opt-in apps from catalog.json\n"
+        "  theme [show|path|init]    Inspect or initialize user theme overrides\n"
+        "  space [list]              Inspect Agent Spaces (M2)\n"
+        "  update                    Show Veyra system update workflow\n"
+        "  doctor                    Verify configs, catalog, and runtime tools\n"
+        "  help                      Show this help message"
+    )
+    return 0
+
+
+COMMANDS = {
+    "apps": cmd_apps,
+    "theme": cmd_theme,
+    "space": cmd_space,
+    "update": cmd_update,
+    "doctor": cmd_doctor,
+    "help": cmd_help,
+    "-h": cmd_help,
+    "--help": cmd_help,
+}
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        return cmd_help([])
+    handler = COMMANDS.get(argv[0])
+    if not handler:
+        print(f"Unknown command: {argv[0]}\n", file=sys.stderr)
+        cmd_help([])
+        return 1
+    return handler(argv[1:])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

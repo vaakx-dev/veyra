@@ -1,0 +1,72 @@
+# Veyra minimal Arch Linux package manifest
+# Zero bloat: system plumbing, Niri + Quickshell desktop, Foot/Fish/Micro only.
+# User applications are opt-in via `veyra apps` (see apps/catalog.json).
+
+# --- Base & kernel ---
+base
+linux
+linux-firmware
+base-devel
+git
+curl
+python
+jq
+
+# --- Storage & Boot (Btrfs + Snapper + Limine, dual-boot safe) ---
+btrfs-progs
+snapper
+snap-pac
+limine
+efibootmgr
+dosfstools
+
+# --- Networking & Bluetooth ---
+networkmanager
+iwd
+bluez
+bluez-utils
+
+# --- Audio (PipeWire) ---
+pipewire
+pipewire-alsa
+pipewire-pulse
+pipewire-jack
+wireplumber
+
+# --- Power, Portals & Polkit ---
+power-profiles-daemon
+xdg-desktop-portal
+xdg-desktop-portal-gnome
+xdg-desktop-portal-gtk
+polkit
+gnome-keyring
+
+# --- Compositor & Greeter ---
+niri
+greetd
+xwayland-satellite
+
+# --- Desktop UI (Quickshell) ---
+# Note: install from AUR (`quickshell-git` or `quickshell`) if not yet in extra
+quickshell
+qt6-base
+qt6-declarative
+qt6-wayland
+
+# --- Terminal, Shell & Built-in Editor ---
+foot
+fish
+micro
+
+# --- Wayland Utilities ---
+wl-clipboard
+grim
+slurp
+brightnessctl
+playerctl
+
+# --- Fonts ---
+inter-font
+ttf-jetbrains-mono-nerd
+noto-fonts
+noto-fonts-emoji

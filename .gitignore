@@ -1,0 +1,21 @@
+# Build artifacts & ISO output
+iso/work/
+iso/out/
+*.iso
+*.img
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Local overrides & runtime state
+.env
+*.local.json

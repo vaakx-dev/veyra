@@ -1,0 +1,15 @@
+{
+  "autoindent": true,
+  "autosu": false,
+  "clipboard": "external",
+  "colorscheme": "simple",
+  "eofnewline": true,
+  "mkparents": true,
+  "ruler": true,
+  "saveundo": true,
+  "scrollbar": false,
+  "softwrap": false,
+  "tabsize": 2,
+  "tabstospaces": true,
+  "truecolor": "on"
+}

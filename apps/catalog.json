@@ -1,0 +1,94 @@
+{
+  "$schema": "veyra/catalog/v1",
+  "apps": [
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "category": "ai",
+      "method": "script",
+      "command": "curl -fsSL https://claude.ai/install.sh | bash",
+      "description": "Anthropic agentic coding CLI."
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "category": "ai",
+      "method": "script",
+      "command": "npm install -g @openai/codex",
+      "description": "OpenAI terminal coding agent."
+    },
+    {
+      "id": "agy",
+      "name": "Antigravity",
+      "category": "ai",
+      "method": "aur",
+      "package": "antigravity-bin",
+      "description": "Antigravity agentic IDE and CLI (`agy`)."
+    },
+    {
+      "id": "helix",
+      "name": "Helix",
+      "category": "editors",
+      "method": "pacman",
+      "package": "helix",
+      "description": "Post-modern modal terminal text editor."
+    },
+    {
+      "id": "neovim",
+      "name": "Neovim",
+      "category": "editors",
+      "method": "pacman",
+      "package": "neovim",
+      "description": "Hyperextensible Vim-based text editor."
+    },
+    {
+      "id": "vscode",
+      "name": "VS Code",
+      "category": "editors",
+      "method": "aur",
+      "package": "visual-studio-code-bin",
+      "description": "Visual Studio Code desktop editor."
+    },
+    {
+      "id": "chrome",
+      "name": "Google Chrome",
+      "category": "browsers",
+      "method": "aur",
+      "package": "google-chrome",
+      "description": "Google Chrome web browser."
+    },
+    {
+      "id": "firefox",
+      "name": "Firefox",
+      "category": "browsers",
+      "method": "pacman",
+      "package": "firefox",
+      "description": "Mozilla Firefox web browser."
+    },
+    {
+      "id": "magpie",
+      "name": "Magpie",
+      "category": "utilities",
+      "method": "placeholder",
+      "status": "unavailable",
+      "description": "Window scaling utility (placeholder — no native Linux build yet)."
+    },
+    {
+      "id": "discord",
+      "name": "Discord",
+      "category": "communication",
+      "method": "pacman",
+      "package": "discord",
+      "description": "Voice, video, and text chat client."
+    },
+    {
+      "id": "steam",
+      "name": "Steam",
+      "category": "gaming",
+      "method": "pacman",
+      "package": "steam",
+      "notes": "Requires the Arch multilib repository.",
+      "description": "Valve Steam gaming client."
+    }
+  ]
+}

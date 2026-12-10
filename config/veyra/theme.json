@@ -1,0 +1,47 @@
+{
+  "$schema": "veyra/theme/v1",
+  "name": "veyra-monochrome-dark",
+  "mode": "dark",
+  "colors": {
+    "bg": "#0e0f11",
+    "surface": "#15171a",
+    "surfaceElevated": "#1c1f24",
+    "surfaceHover": "#24282e",
+    "border": "#2a2f36",
+    "borderFocus": "#5a6270",
+    "fg": "#eceef2",
+    "fgMuted": "#9aa2ae",
+    "fgSubtle": "#666e7a",
+    "accent": "#e4e7ec",
+    "accentFg": "#0e0f11",
+    "danger": "#d96b6b",
+    "warning": "#d6a45b",
+    "success": "#6ec28b"
+  },
+  "typography": {
+    "uiFamily": "Inter",
+    "monoFamily": "JetBrainsMono Nerd Font",
+    "sizeXs": 11,
+    "sizeSm": 12,
+    "sizeMd": 13,
+    "sizeLg": 16,
+    "sizeXl": 22,
+    "weightRegular": 400,
+    "weightMedium": 500,
+    "weightSemibold": 600
+  },
+  "metrics": {
+    "radiusSm": 4,
+    "radiusMd": 6,
+    "radiusLg": 8,
+    "gap": 8,
+    "paddingSm": 6,
+    "paddingMd": 10,
+    "paddingLg": 16,
+    "borderWidth": 1
+  },
+  "motion": {
+    "durationMs": 150,
+    "easing": "OutCubic"
+  }
+}

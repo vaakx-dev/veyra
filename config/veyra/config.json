@@ -1,0 +1,47 @@
+{
+  "$schema": "veyra/config/v1",
+  "overrides": {
+    "userDir": "~/.config/veyra",
+    "themeFile": "~/.config/veyra/theme.json",
+    "configFile": "~/.config/veyra/config.json",
+    "liveReload": true
+  },
+  "bar": {
+    "enabled": true,
+    "position": "top",
+    "height": 34,
+    "margin": 8,
+    "modules": {
+      "left": ["spaces", "workspaces", "activeWindow"],
+      "center": ["clock"],
+      "right": ["audio", "network", "power", "battery", "settings"]
+    }
+  },
+  "launcher": {
+    "width": 560,
+    "maxResults": 8,
+    "showDescriptions": true,
+    "terminal": "foot"
+  },
+  "notifications": {
+    "position": "top-right",
+    "width": 340,
+    "timeoutMs": 4500,
+    "maxVisible": 4
+  },
+  "osd": {
+    "position": "bottom",
+    "timeoutMs": 1400
+  },
+  "spaces": {
+    "enabled": true,
+    "defaultSpace": "main",
+    "shortcut": "Mod+Tab"
+  },
+  "greeter": {
+    "session": "niri-session",
+    "showClock": true,
+    "showPowerActions": true,
+    "showHostname": true
+  }
+}
