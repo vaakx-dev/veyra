@@ -14,6 +14,7 @@ PanelWindow {
     signal triggerLock()
 
     property string activeSpace: Config.defaultSpace
+    property int runningSpaceCount: 0
     property string clockTime: Qt.formatTime(new Date(), "HH:mm")
     property string clockDate: Qt.formatDate(new Date(), "ddd d MMM")
 
@@ -179,6 +180,7 @@ PanelWindow {
         windowsProc.running = true
         niriStream.running = true
         statusProc.running = true
+        spacesProc.running = true
     }
 
     Timer {
@@ -255,6 +257,28 @@ PanelWindow {
         repeat: true
         onTriggered: {
             if (!statusProc.running) statusProc.running = true
+            if (!spacesProc.running) spacesProc.running = true
+        }
+    }
+
+    Process {
+        id: spacesProc
+        command: ["veyra", "space", "list", "--json"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const parsed = JSON.parse(text)
+                    if (Array.isArray(parsed)) {
+                        let runningCount = 0
+                        for (let i = 0; i < parsed.length; i++) {
+                            if (parsed[i] && parsed[i].status === "running") {
+                                runningCount += 1
+                            }
+                        }
+                        bar.runningSpaceCount = runningCount
+                    }
+                } catch (e) {}
+            }
         }
     }
 
@@ -350,11 +374,11 @@ PanelWindow {
                         width: 6
                         height: 6
                         radius: 3
-                        color: Theme.accent
+                        color: bar.runningSpaceCount > 0 ? Theme.success : Theme.fgSubtle
                     }
 
                     Text {
-                        text: bar.activeSpace
+                        text: bar.runningSpaceCount > 0 ? ("Spaces " + bar.runningSpaceCount) : "Spaces"
                         color: Theme.fg
                         font.family: Theme.monoFamily
                         font.pixelSize: Theme.sizeXs
