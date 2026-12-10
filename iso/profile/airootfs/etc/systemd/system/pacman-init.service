@@ -1,7 +1,6 @@
 [Unit]
 Description=Initialize pacman keyring
-After=network-online.target
-Wants=network-online.target
+After=local-fs.target
 
 [Service]
 Type=oneshot

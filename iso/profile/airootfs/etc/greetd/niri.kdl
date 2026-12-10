@@ -1,0 +1,13 @@
+layout {
+    gaps 0
+    background-color "#141414"
+    focus-ring { off; }
+    border { off; }
+}
+prefer-no-csd
+hotkey-overlay { skip-at-startup; }
+environment {
+    XDG_CURRENT_DESKTOP "niri"
+    XDG_SESSION_TYPE "wayland"
+    QT_QPA_PLATFORM "wayland"
+}

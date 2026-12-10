@@ -198,8 +198,26 @@ def render_greetd_config() -> str:
         "vt = 1\n"
         "\n"
         "[default_session]\n"
-        'command = "niri -- quickshell -p /opt/veyra/shell/Greeter.qml"\n'
+        'command = "niri -c /etc/greetd/niri.kdl -- quickshell -p /opt/veyra/shell/Greeter.qml"\n'
         'user = "greeter"\n'
+    )
+
+
+def render_greeter_niri_config() -> str:
+    return (
+        "layout {\n"
+        "    gaps 0\n"
+        '    background-color "#141414"\n'
+        "    focus-ring { off; }\n"
+        "    border { off; }\n"
+        "}\n"
+        "prefer-no-csd\n"
+        "hotkey-overlay { skip-at-startup; }\n"
+        "environment {\n"
+        '    XDG_CURRENT_DESKTOP "niri"\n'
+        '    XDG_SESSION_TYPE "wayland"\n'
+        '    QT_QPA_PLATFORM "wayland"\n'
+        "}\n"
     )
 
 
@@ -422,6 +440,7 @@ def build_install_plan(
     genfstab_cmd = ["genfstab", "-U", mount_root]
 
     greetd_config = render_greetd_config()
+    greeter_niri_config = render_greeter_niri_config()
     hosts_content = (
         "127.0.0.1\tlocalhost\n"
         "::1\t\tlocalhost\n"
@@ -438,6 +457,7 @@ def build_install_plan(
         f"{mount_root}/etc/vconsole.conf": f"KEYMAP={keymap}\n",
         f"{mount_root}/etc/sudoers.d/10-wheel": "%wheel ALL=(ALL:ALL) ALL\n",
         f"{mount_root}/etc/greetd/config.toml": greetd_config,
+        f"{mount_root}/etc/greetd/niri.kdl": greeter_niri_config,
         f"{mount_root}/etc/snapper/configs/root": disk_plan.snapper_config,
         f"{mount_root}/etc/conf.d/snapper": f'SNAPPER_CONFIGS="{snapper_configs}"\n',
         f"{mount_root}/boot/limine/limine.conf": bootloader.limine_conf,

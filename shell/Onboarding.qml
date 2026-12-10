@@ -888,7 +888,6 @@ ShellRoot {
                                 Text {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 16
-                                    implicitHeight: 16
                                     opacity: win.probeError.length > 0 ? 1.0 : 0.0
                                     text: win.probeError
                                     color: Theme.fgMuted
@@ -1018,7 +1017,6 @@ ShellRoot {
                             Text {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 16
-                                implicitHeight: 16
                                 opacity: win.wifiStatusMessage.length > 0 ? 1.0 : 0.0
                                 text: win.wifiStatusMessage
                                 color: win.wifiStatusError ? Theme.danger : Theme.fgMuted
@@ -1665,7 +1663,6 @@ ShellRoot {
                                         RowLayout {
                                             Layout.fillWidth: true
                                             Layout.preferredHeight: 16
-                                            implicitHeight: 16
                                             spacing: 8
 
                                             Text {
@@ -1678,7 +1675,6 @@ ShellRoot {
                                             Text {
                                                 Layout.fillWidth: true
                                                 Layout.preferredHeight: 16
-                                                implicitHeight: 16
                                                 horizontalAlignment: Text.AlignRight
                                                 verticalAlignment: Text.AlignVCenter
                                                 elide: Text.ElideRight
@@ -1745,7 +1741,6 @@ ShellRoot {
                                         RowLayout {
                                             Layout.fillWidth: true
                                             Layout.preferredHeight: 16
-                                            implicitHeight: 16
                                             spacing: 8
 
                                             Text {
@@ -1758,7 +1753,6 @@ ShellRoot {
                                             Text {
                                                 Layout.fillWidth: true
                                                 Layout.preferredHeight: 16
-                                                implicitHeight: 16
                                                 horizontalAlignment: Text.AlignRight
                                                 verticalAlignment: Text.AlignVCenter
                                                 elide: Text.ElideRight
@@ -1835,7 +1829,6 @@ ShellRoot {
 
                                         Text {
                                             Layout.preferredHeight: 16
-                                            implicitHeight: 16
                                             verticalAlignment: Text.AlignVCenter
                                             text: "Password"
                                             color: Theme.fgMuted
@@ -1898,7 +1891,6 @@ ShellRoot {
                                         RowLayout {
                                             Layout.fillWidth: true
                                             Layout.preferredHeight: 16
-                                            implicitHeight: 16
                                             spacing: 8
 
                                             Text {
@@ -1911,7 +1903,6 @@ ShellRoot {
                                             Text {
                                                 Layout.fillWidth: true
                                                 Layout.preferredHeight: 16
-                                                implicitHeight: 16
                                                 horizontalAlignment: Text.AlignRight
                                                 verticalAlignment: Text.AlignVCenter
                                                 elide: Text.ElideRight
@@ -1992,7 +1983,6 @@ ShellRoot {
                                         RowLayout {
                                             Layout.fillWidth: true
                                             Layout.preferredHeight: 16
-                                            implicitHeight: 16
                                             spacing: 8
 
                                             Text {
