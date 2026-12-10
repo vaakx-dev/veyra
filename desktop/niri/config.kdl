@@ -1,7 +1,3 @@
-// Veyra default Niri configuration
-// Keyboard-first scrollable columns + vertical workspaces.
-// User overrides: ~/.config/veyra/niri.kdl
-
 input {
     keyboard {
         xkb {
@@ -64,20 +60,17 @@ environment {
 }
 
 binds {
-    // Core apps & Quickshell surfaces
     Mod+Return { spawn "foot"; }
     Mod+Space { spawn "qs" "ipc" "call" "launcher" "toggle"; }
     Mod+Tab { spawn "qs" "ipc" "call" "spaces" "toggle"; }
     Mod+Comma { spawn "qs" "ipc" "call" "settings" "toggle"; }
     Mod+Shift+N { spawn "qs" "ipc" "call" "notifications" "clear"; }
 
-    // Window lifecycle
     Mod+Q { close-window; }
     Mod+F { maximize-column; }
     Mod+Shift+F { fullscreen-window; }
     Mod+V { toggle-window-floating; }
 
-    // Column & window focus (vim + arrows)
     Mod+H { focus-column-left; }
     Mod+L { focus-column-right; }
     Mod+J { focus-window-down; }
@@ -87,18 +80,18 @@ binds {
     Mod+Down { focus-window-down; }
     Mod+Up { focus-window-up; }
 
-    // Move columns & windows
     Mod+Shift+H { move-column-left; }
-    Mod+Shift+L { move-column-right; }
     Mod+Shift+J { move-window-down; }
     Mod+Shift+K { move-window-up; }
+    Mod+Shift+Left { move-column-left; }
+    Mod+Shift+Right { move-column-right; }
+    Mod+Shift+Down { move-window-down; }
+    Mod+Shift+Up { move-window-up; }
 
-    // Column sizing
     Mod+R { switch-preset-column-width; }
     Mod+Minus { set-column-width "-10%"; }
     Mod+Equal { set-column-width "+10%"; }
 
-    // Vertical workspaces
     Mod+Page_Down { focus-workspace-down; }
     Mod+Page_Up { focus-workspace-up; }
     Mod+1 { focus-workspace 1; }
@@ -112,17 +105,18 @@ binds {
     Mod+Shift+4 { move-column-to-workspace 4; }
     Mod+Shift+5 { move-column-to-workspace 5; }
 
-    // Screenshots (grim + slurp + wl-copy)
     Print { spawn "sh" "-c" "grim -g \"$(slurp)\" - | wl-copy"; }
     Shift+Print { spawn "sh" "-c" "grim - | wl-copy"; }
 
-    // Audio & brightness (with Quickshell OSD trigger)
     XF86AudioRaiseVolume allow-when-locked=true { spawn "sh" "-c" "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+ && qs ipc call osd showVolume"; }
     XF86AudioLowerVolume allow-when-locked=true { spawn "sh" "-c" "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- && qs ipc call osd showVolume"; }
     XF86AudioMute allow-when-locked=true { spawn "sh" "-c" "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle && qs ipc call osd showVolume"; }
     XF86MonBrightnessUp allow-when-locked=true { spawn "sh" "-c" "brightnessctl set +5% && qs ipc call osd showBrightness"; }
     XF86MonBrightnessDown allow-when-locked=true { spawn "sh" "-c" "brightnessctl set 5%- && qs ipc call osd showBrightness"; }
 
-    // Session
+    Mod+Shift+L { spawn "qs" "ipc" "call" "lock" "lock"; }
     Mod+Shift+E { quit; }
 }
+
+include optional=true "~/.config/veyra/niri-theme.kdl"
+include optional=true "~/.config/veyra/niri.kdl"

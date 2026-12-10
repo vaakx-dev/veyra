@@ -5,16 +5,18 @@
       "id": "claude-code",
       "name": "Claude Code",
       "category": "ai",
-      "method": "script",
-      "command": "curl -fsSL https://claude.ai/install.sh | bash",
+      "method": "npm",
+      "package": "@anthropic-ai/claude-code",
+      "binary": "claude",
       "description": "Anthropic agentic coding CLI."
     },
     {
       "id": "codex",
       "name": "Codex",
       "category": "ai",
-      "method": "script",
-      "command": "npm install -g @openai/codex",
+      "method": "npm",
+      "package": "@openai/codex",
+      "binary": "codex",
       "description": "OpenAI terminal coding agent."
     },
     {
@@ -23,6 +25,7 @@
       "category": "ai",
       "method": "aur",
       "package": "antigravity-bin",
+      "binary": "agy",
       "description": "Antigravity agentic IDE and CLI (`agy`)."
     },
     {
@@ -31,6 +34,7 @@
       "category": "editors",
       "method": "pacman",
       "package": "helix",
+      "binary": "hx",
       "description": "Post-modern modal terminal text editor."
     },
     {
@@ -39,6 +43,7 @@
       "category": "editors",
       "method": "pacman",
       "package": "neovim",
+      "binary": "nvim",
       "description": "Hyperextensible Vim-based text editor."
     },
     {
@@ -47,6 +52,7 @@
       "category": "editors",
       "method": "aur",
       "package": "visual-studio-code-bin",
+      "binary": "code",
       "description": "Visual Studio Code desktop editor."
     },
     {
@@ -55,6 +61,7 @@
       "category": "browsers",
       "method": "aur",
       "package": "google-chrome",
+      "binary": "google-chrome-stable",
       "description": "Google Chrome web browser."
     },
     {
@@ -63,6 +70,7 @@
       "category": "browsers",
       "method": "pacman",
       "package": "firefox",
+      "binary": "firefox",
       "description": "Mozilla Firefox web browser."
     },
     {

@@ -1,5 +1,3 @@
-# Veyra default Fish shell configuration
-
 set -g fish_greeting ""
 
 set -gx EDITOR micro
@@ -12,18 +10,24 @@ end
 
 function fish_prompt
     set -l last_status $status
-    set_color 9aa2ae
+    set -l pwd_color (set -q veyra_prompt_pwd_color; and echo $veyra_prompt_pwd_color; or echo 9aa2ae)
+    set -l err_color (set -q veyra_prompt_error_color; and echo $veyra_prompt_error_color; or echo d96b6b)
+    set -l sym_color (set -q veyra_prompt_symbol_color; and echo $veyra_prompt_symbol_color; or echo eceef2)
+    set_color $pwd_color
     echo -n (prompt_pwd)
     if test $last_status -ne 0
-        set_color d96b6b
+        set_color $err_color
         echo -n " [$last_status]"
     end
-    set_color eceef2
+    set_color $sym_color
     echo -n " > "
     set_color normal
 end
 
-# User overrides
+if test -f "$VEYRA_CONFIG_DIR/fish-theme.fish"
+    source "$VEYRA_CONFIG_DIR/fish-theme.fish"
+end
+
 if test -f "$VEYRA_CONFIG_DIR/fish.fish"
     source "$VEYRA_CONFIG_DIR/fish.fish"
 end

@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CLI_PATH = REPO_ROOT / "cli" / "veyra"
+
+
+class VeyraCliTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.home_dir = Path(self._tmp.name) / "home"
+        self.xdg_config_home = Path(self._tmp.name) / "xdg-config"
+        self.home_dir.mkdir(parents=True, exist_ok=True)
+        self.xdg_config_home.mkdir(parents=True, exist_ok=True)
+        self.user_veyra_dir = self.xdg_config_home / "veyra"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def run_cli(
+        self,
+        *args: str,
+        extra_env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        env.pop("VEYRA_CONFIG_DIR", None)
+        env["HOME"] = str(self.home_dir)
+        env["XDG_CONFIG_HOME"] = str(self.xdg_config_home)
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            [sys.executable, str(CLI_PATH), *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+
+    def test_apps_list_and_info(self) -> None:
+        listed = self.run_cli("apps", "list")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertIn("helix", listed.stdout)
+        self.assertIn("claude-code", listed.stdout)
+        self.assertIn("magpie", listed.stdout)
+        self.assertIn("placeholder", listed.stdout)
+
+        info = self.run_cli("apps", "info", "helix")
+        self.assertEqual(info.returncode, 0, info.stderr)
+        self.assertIn("ID:          helix", info.stdout)
+        self.assertIn("Method:      pacman", info.stdout)
+        self.assertIn("Package:     helix", info.stdout)
+
+        unknown = self.run_cli("apps", "info", "does-not-exist")
+        self.assertNotEqual(unknown.returncode, 0)
+
+    def test_apps_install_and_remove_dry_run_and_placeholder(self) -> None:
+        pacman_install = self.run_cli("apps", "install", "helix", "--dry-run")
+        self.assertEqual(pacman_install.returncode, 0, pacman_install.stderr)
+        self.assertIn("sudo pacman -S --needed helix", pacman_install.stdout)
+
+        aur_install = self.run_cli("apps", "install", "agy", "--dry-run")
+        self.assertEqual(aur_install.returncode, 0, aur_install.stderr)
+        self.assertRegex(aur_install.stdout, r"(paru|yay) -S --needed antigravity-bin")
+
+        npm_install = self.run_cli("apps", "install", "claude-code", "codex", "--dry-run")
+        self.assertEqual(npm_install.returncode, 0, npm_install.stderr)
+        self.assertIn("npm install -g @anthropic-ai/claude-code", npm_install.stdout)
+        self.assertIn("npm install -g @openai/codex", npm_install.stdout)
+
+        remove_dry = self.run_cli("apps", "remove", "helix", "agy", "codex", "--dry-run")
+        self.assertEqual(remove_dry.returncode, 0, remove_dry.stderr)
+        self.assertIn("sudo pacman -Rns helix", remove_dry.stdout)
+        self.assertRegex(remove_dry.stdout, r"(paru|yay) -Rns antigravity-bin")
+        self.assertIn("npm uninstall -g @openai/codex", remove_dry.stdout)
+
+        magpie = self.run_cli("apps", "install", "magpie", "--dry-run")
+        self.assertNotEqual(magpie.returncode, 0)
+        self.assertIn("Magpie", magpie.stderr)
+
+    def test_theme_presets_set_reset_and_sync_preserves_overrides(self) -> None:
+        presets = self.run_cli("theme", "presets")
+        self.assertEqual(presets.returncode, 0, presets.stderr)
+        for name in ("monochrome-dark", "monochrome-light", "slate", "warm-mono"):
+            self.assertIn(name, presets.stdout)
+
+        self.user_veyra_dir.mkdir(parents=True, exist_ok=True)
+        override_files = {
+            self.user_veyra_dir / "niri.kdl": "layout { gaps 4; }\n",
+            self.user_veyra_dir / "foot.ini": "pad=8x8\n",
+            self.user_veyra_dir / "fish.fish": "set -g veyra_custom 1\n",
+        }
+        for path, content in override_files.items():
+            path.write_text(content, encoding="utf-8")
+
+        applied = self.run_cli("theme", "preset", "monochrome-light")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+
+        shown = self.run_cli("theme", "show")
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        theme_data = json.loads(shown.stdout)
+        self.assertEqual(theme_data["mode"], "light")
+        self.assertEqual(theme_data["colors"]["bg"], "#f5f6f8")
+
+        set_gap = self.run_cli("theme", "set", "metrics.gap", "12")
+        self.assertEqual(set_gap.returncode, 0, set_gap.stderr)
+        set_bg = self.run_cli("theme", "set", "colors.bg", "#fafafa")
+        self.assertEqual(set_bg.returncode, 0, set_bg.stderr)
+
+        synced = self.run_cli("theme", "sync")
+        self.assertEqual(synced.returncode, 0, synced.stderr)
+
+        foot_theme = (self.user_veyra_dir / "foot-theme.ini").read_text(encoding="utf-8")
+        self.assertIn("[colors]", foot_theme)
+        self.assertIn("background=fafafa", foot_theme)
+        self.assertNotIn("background=#", foot_theme)
+
+        niri_theme = (self.user_veyra_dir / "niri-theme.kdl").read_text(encoding="utf-8")
+        self.assertIn("gaps 12", niri_theme)
+        self.assertIn("geometry-corner-radius 6", niri_theme)
+        self.assertIn('active-color "#667085"', niri_theme)
+
+        fish_theme = (self.user_veyra_dir / "fish-theme.fish").read_text(encoding="utf-8")
+        self.assertIn("set -g fish_color_normal 111318", fish_theme)
+        self.assertIn("set -g veyra_prompt_pwd_color 475467", fish_theme)
+
+        for path, expected in override_files.items():
+            self.assertEqual(path.read_text(encoding="utf-8"), expected)
+
+        reset = self.run_cli("theme", "reset")
+        self.assertEqual(reset.returncode, 0, reset.stderr)
+        self.assertFalse((self.user_veyra_dir / "theme.json").exists())
+        after_reset = json.loads(self.run_cli("theme", "show").stdout)
+        self.assertEqual(after_reset["mode"], "dark")
+        self.assertEqual(after_reset["colors"]["bg"], "#0e0f11")
+
+    def test_config_set_types_and_reset(self) -> None:
+        self.assertEqual(self.run_cli("config", "set", "bar.enabled", "false").returncode, 0)
+        self.assertEqual(self.run_cli("config", "set", "bar.height", "40").returncode, 0)
+        self.assertEqual(self.run_cli("config", "set", "bar.position", "bottom").returncode, 0)
+        self.assertEqual(self.run_cli("config", "set", "osd.scale", "1.25").returncode, 0)
+
+        shown = self.run_cli("config", "show")
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        cfg = json.loads(shown.stdout)
+        self.assertIs(cfg["bar"]["enabled"], False)
+        self.assertEqual(cfg["bar"]["height"], 40)
+        self.assertEqual(cfg["bar"]["position"], "bottom")
+        self.assertEqual(cfg["osd"]["scale"], 1.25)
+
+        reset = self.run_cli("config", "reset")
+        self.assertEqual(reset.returncode, 0, reset.stderr)
+        self.assertFalse((self.user_veyra_dir / "config.json").exists())
+        after_reset = json.loads(self.run_cli("config", "show").stdout)
+        self.assertIs(after_reset["bar"]["enabled"], True)
+        self.assertEqual(after_reset["bar"]["height"], 34)
+        self.assertEqual(after_reset["bar"]["position"], "top")
+
+    def test_apply_backups_stubs_and_theme_sync(self) -> None:
+        existing_niri = self.xdg_config_home / "niri" / "config.kdl"
+        existing_niri.parent.mkdir(parents=True, exist_ok=True)
+        existing_niri.write_text("layout { gaps 2; }\n", encoding="utf-8")
+
+        applied = self.run_cli("apply")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+
+        backup = existing_niri.with_name("config.kdl.bak")
+        self.assertTrue(backup.is_file())
+        self.assertEqual(backup.read_text(encoding="utf-8"), "layout { gaps 2; }\n")
+
+        self.assertEqual(
+            existing_niri.read_text(encoding="utf-8"),
+            (REPO_ROOT / "desktop" / "niri" / "config.kdl").read_text(encoding="utf-8"),
+        )
+        self.assertTrue((self.xdg_config_home / "foot" / "foot.ini").is_file())
+        self.assertTrue((self.xdg_config_home / "fish" / "config.fish").is_file())
+        self.assertTrue((self.xdg_config_home / "micro" / "settings.json").is_file())
+        self.assertTrue((self.xdg_config_home / "quickshell" / "veyra" / "shell.qml").is_file())
+
+        for stub in ("niri.kdl", "foot.ini", "fish.fish"):
+            self.assertTrue((self.user_veyra_dir / stub).is_file())
+        for generated in ("foot-theme.ini", "niri-theme.kdl", "fish-theme.fish"):
+            self.assertTrue((self.user_veyra_dir / generated).is_file())
+
+    def test_doctor_reports_health_and_detects_invalid_user_json(self) -> None:
+        healthy = self.run_cli("doctor")
+        self.assertEqual(healthy.returncode, 0, healthy.stderr)
+        self.assertIn("Veyra Doctor", healthy.stdout)
+        self.assertIn("[ok]", healthy.stdout)
+
+        self.user_veyra_dir.mkdir(parents=True, exist_ok=True)
+        (self.user_veyra_dir / "config.json").write_text("{broken json", encoding="utf-8")
+        broken = self.run_cli("doctor")
+        self.assertEqual(broken.returncode, 1)
+        self.assertIn("[fail] config.json", broken.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

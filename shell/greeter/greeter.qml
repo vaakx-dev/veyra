@@ -4,8 +4,6 @@ import Quickshell
 import Quickshell.Wayland
 import "../config"
 
-// Veyra custom greetd login greeter (Quickshell)
-// Launch from /etc/greetd/config.toml via: niri -c /etc/veyra/greeter-niri.kdl
 ShellRoot {
     id: greeterRoot
 
@@ -211,7 +209,7 @@ ShellRoot {
                 statusMessage = "Enter a username."
                 return
             }
-            // Hook into Quickshell.Services.Greetd in M3 once greetd IPC is wired on target host.
+
             statusMessage = "Authenticating " + userInput.text.trim() + "..."
         }
     }

@@ -13,6 +13,7 @@ ShellRoot {
         onToggleLauncher: launcher.toggle()
         onToggleSpaces: spaceSwitcher.toggle()
         onToggleSettings: settingsPanel.toggle()
+        onTriggerLock: lockscreen.lock()
     }
 
     Launcher {
@@ -38,29 +39,40 @@ ShellRoot {
         }
     }
 
+    Lockscreen {
+        id: lockscreen
+    }
+
     IpcHandler {
         target: "launcher"
-        function toggle() { launcher.toggle() }
+        function toggle(): void { launcher.toggle() }
     }
 
     IpcHandler {
         target: "spaces"
-        function toggle() { spaceSwitcher.toggle() }
+        function toggle(): void { spaceSwitcher.toggle() }
     }
 
     IpcHandler {
         target: "settings"
-        function toggle() { settingsPanel.toggle() }
+        function toggle(): void { settingsPanel.toggle() }
     }
 
     IpcHandler {
         target: "notifications"
-        function clear() { notifications.clear() }
+        function clear(): void { notifications.clear() }
+        function push(title: string, body: string): void { notifications.push(title, body, "normal") }
     }
 
     IpcHandler {
         target: "osd"
-        function showVolume() { osd.show("Volume", "Audio updated") }
-        function showBrightness() { osd.show("Brightness", "Display updated") }
+        function showVolume(): void { osd.showVolume() }
+        function showBrightness(): void { osd.showBrightness() }
+        function show(label: string, detail: string): void { osd.show(label, detail) }
+    }
+
+    IpcHandler {
+        target: "lock"
+        function lock(): void { lockscreen.lock() }
     }
 }

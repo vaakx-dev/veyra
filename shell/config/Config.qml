@@ -8,51 +8,71 @@ Singleton {
     id: cfg
 
     readonly property string homeDir: Quickshell.env("HOME") || ""
-    readonly property string defaultPath: Qt.resolvedUrl("../../config/veyra/config.json").toString().replace("file://", "")
-    readonly property string userPath: (Quickshell.env("VEYRA_CONFIG_DIR") || (homeDir + "/.config/veyra")) + "/config.json"
+    readonly property string defaultPath: Qt.resolvedUrl("../../config/veyra/config.json").toString().replace(/^file:\/\//, "")
+    readonly property string userDir: expandHome(Quickshell.env("VEYRA_CONFIG_DIR") || (homeDir + "/.config/veyra"))
+    readonly property string userPath: userDir + "/config.json"
 
     property var baseData: ({})
     property var userData: ({})
     property var data: ({})
 
-    // Bar
+    readonly property var bar: (data && data.bar) ? data.bar : ({})
+    readonly property var launcher: (data && data.launcher) ? data.launcher : ({})
+    readonly property var notifications: (data && data.notifications) ? data.notifications : ({})
+    readonly property var osd: (data && data.osd) ? data.osd : ({})
+    readonly property var spaces: (data && data.spaces) ? data.spaces : ({})
+    readonly property var greeter: (data && data.greeter) ? data.greeter : ({})
+
     readonly property bool barEnabled: nested("bar", "enabled", true)
     readonly property string barPosition: nested("bar", "position", "top")
     readonly property int barHeight: nested("bar", "height", 34)
     readonly property int barMargin: nested("bar", "margin", 8)
 
-    // Launcher
     readonly property int launcherWidth: nested("launcher", "width", 560)
     readonly property int launcherMaxResults: nested("launcher", "maxResults", 8)
+    readonly property bool launcherShowDescriptions: nested("launcher", "showDescriptions", true)
     readonly property string terminal: nested("launcher", "terminal", "foot")
 
-    // Notifications & OSD
+    readonly property string notificationPosition: nested("notifications", "position", "top-right")
     readonly property int notificationWidth: nested("notifications", "width", 340)
     readonly property int notificationTimeoutMs: nested("notifications", "timeoutMs", 4500)
+    readonly property int notificationMaxVisible: nested("notifications", "maxVisible", 4)
+    readonly property string osdPosition: nested("osd", "position", "bottom")
     readonly property int osdTimeoutMs: nested("osd", "timeoutMs", 1400)
 
-    // Spaces
+    readonly property bool spacesEnabled: nested("spaces", "enabled", true)
     readonly property string defaultSpace: nested("spaces", "defaultSpace", "main")
+    readonly property string spacesShortcut: nested("spaces", "shortcut", "Mod+Tab")
 
-    // Greeter
     readonly property string greeterSession: nested("greeter", "session", "niri-session")
     readonly property bool greeterShowClock: nested("greeter", "showClock", true)
     readonly property bool greeterShowPowerActions: nested("greeter", "showPowerActions", true)
+    readonly property bool greeterShowHostname: nested("greeter", "showHostname", true)
+
+    function expandHome(path) {
+        if (!path) return ""
+        if (path === "~") return homeDir
+        if (path.indexOf("~/") === 0) return homeDir + path.slice(1)
+        return path
+    }
 
     function nested(section, key, fallback) {
-        return (data[section] && data[section][key] !== undefined) ? data[section][key] : fallback
+        return (data && data[section] && data[section][key] !== undefined && data[section][key] !== null)
+            ? data[section][key]
+            : fallback
     }
 
     function mergeSection(a, b) {
         const out = Object.assign({}, a || {})
-        if (!b) return out
+        if (!b || typeof b !== "object") return out
         const keys = Object.keys(b)
         for (let i = 0; i < keys.length; i++) {
             const k = keys[i]
-            if (b[k] && typeof b[k] === "object" && !Array.isArray(b[k])) {
-                out[k] = mergeSection(out[k], b[k])
-            } else {
-                out[k] = b[k]
+            const v = b[k]
+            if (v !== null && v !== undefined && typeof v === "object" && !Array.isArray(v)) {
+                out[k] = mergeSection(out[k], v)
+            } else if (v !== undefined) {
+                out[k] = v
             }
         }
         return out
@@ -62,6 +82,11 @@ Singleton {
         data = mergeSection(baseData, userData)
     }
 
+    function reload() {
+        baseFile.reload()
+        userFile.reload()
+    }
+
     FileView {
         id: baseFile
         path: cfg.defaultPath
@@ -69,11 +94,17 @@ Singleton {
         onFileChanged: reload()
         onLoaded: {
             try {
-                cfg.baseData = JSON.parse(text())
+                const raw = text()
+                const parsed = raw && raw.trim().length > 0 ? JSON.parse(raw) : {}
+                cfg.baseData = (parsed && typeof parsed === "object") ? parsed : {}
                 cfg.rebuild()
             } catch (e) {
                 console.warn("Config: failed to parse default config.json:", e)
             }
+        }
+        onLoadFailed: function(error) {
+            cfg.baseData = ({})
+            cfg.rebuild()
         }
     }
 
@@ -84,11 +115,17 @@ Singleton {
         onFileChanged: reload()
         onLoaded: {
             try {
-                cfg.userData = JSON.parse(text())
+                const raw = text()
+                const parsed = raw && raw.trim().length > 0 ? JSON.parse(raw) : {}
+                cfg.userData = (parsed && typeof parsed === "object") ? parsed : {}
                 cfg.rebuild()
             } catch (e) {
                 console.warn("Config: failed to parse user config.json:", e)
             }
+        }
+        onLoadFailed: function(error) {
+            cfg.userData = ({})
+            cfg.rebuild()
         }
     }
 }
