@@ -93,7 +93,7 @@ class VeyraCliTestCase(unittest.TestCase):
         self.user_veyra_dir.mkdir(parents=True, exist_ok=True)
         override_files = {
             self.user_veyra_dir / "niri.kdl": "layout { gaps 4; }\n",
-            self.user_veyra_dir / "foot.ini": "pad=8x8\n",
+            self.user_veyra_dir / "ghostty.conf": "window-padding-x = 8\n",
             self.user_veyra_dir / "fish.fish": "set -g veyra_custom 1\n",
         }
         for path, content in override_files.items():
@@ -106,7 +106,13 @@ class VeyraCliTestCase(unittest.TestCase):
         self.assertEqual(shown.returncode, 0, shown.stderr)
         theme_data = json.loads(shown.stdout)
         self.assertEqual(theme_data["mode"], "light")
-        self.assertEqual(theme_data["colors"]["bg"], "#f5f6f8")
+        self.assertEqual(theme_data["colors"]["bg"], "#eeeeee")
+        self.assertEqual(theme_data["colors"]["canvas"], "#f7f7f7")
+        self.assertEqual(theme_data["colors"]["surface"], "#ffffff")
+        self.assertEqual(theme_data["colors"]["surfaceAlt"], "#eaeaea")
+        self.assertEqual(theme_data["colors"]["fg"], "#141414")
+        self.assertEqual(theme_data["colors"]["accent"], "#141414")
+        self.assertEqual(theme_data["colors"]["onAccent"], "#ffffff")
 
         set_gap = self.run_cli("theme", "set", "metrics.gap", "12")
         self.assertEqual(set_gap.returncode, 0, set_gap.stderr)
@@ -116,19 +122,23 @@ class VeyraCliTestCase(unittest.TestCase):
         synced = self.run_cli("theme", "sync")
         self.assertEqual(synced.returncode, 0, synced.stderr)
 
-        foot_theme = (self.user_veyra_dir / "foot-theme.ini").read_text(encoding="utf-8")
-        self.assertIn("[colors]", foot_theme)
-        self.assertIn("background=fafafa", foot_theme)
-        self.assertNotIn("background=#", foot_theme)
+        ghostty_theme = (self.user_veyra_dir / "ghostty-theme").read_text(encoding="utf-8")
+        self.assertIn("background = fafafa", ghostty_theme)
+        self.assertNotIn("background = #", ghostty_theme)
+        self.assertIn("foreground = 141414", ghostty_theme)
+        self.assertIn("cursor-color = 141414", ghostty_theme)
+        self.assertIn("selection-background = 141414", ghostty_theme)
+        self.assertIn("selection-foreground = ffffff", ghostty_theme)
+        self.assertIn("palette = 0=eaeaea", ghostty_theme)
 
         niri_theme = (self.user_veyra_dir / "niri-theme.kdl").read_text(encoding="utf-8")
         self.assertIn("gaps 12", niri_theme)
         self.assertIn("geometry-corner-radius 6", niri_theme)
-        self.assertIn('active-color "#667085"', niri_theme)
+        self.assertIn('active-color "#787878"', niri_theme)
 
         fish_theme = (self.user_veyra_dir / "fish-theme.fish").read_text(encoding="utf-8")
-        self.assertIn("set -g fish_color_normal 111318", fish_theme)
-        self.assertIn("set -g veyra_prompt_pwd_color 475467", fish_theme)
+        self.assertIn("set -g fish_color_normal 141414", fish_theme)
+        self.assertIn("set -g veyra_prompt_pwd_color 666666", fish_theme)
 
         for path, expected in override_files.items():
             self.assertEqual(path.read_text(encoding="utf-8"), expected)
@@ -138,7 +148,18 @@ class VeyraCliTestCase(unittest.TestCase):
         self.assertFalse((self.user_veyra_dir / "theme.json").exists())
         after_reset = json.loads(self.run_cli("theme", "show").stdout)
         self.assertEqual(after_reset["mode"], "dark")
-        self.assertEqual(after_reset["colors"]["bg"], "#0e0f11")
+        self.assertEqual(after_reset["colors"]["bg"], "#141414")
+        self.assertEqual(after_reset["colors"]["canvas"], "#1a1a1a")
+        self.assertEqual(after_reset["colors"]["surface"], "#1f1f1f")
+        self.assertEqual(after_reset["colors"]["surfaceAlt"], "#2a2a2a")
+        self.assertEqual(after_reset["colors"]["fg"], "#f2f2f2")
+        self.assertEqual(after_reset["colors"]["accent"], "#f2f2f2")
+        self.assertEqual(after_reset["colors"]["onAccent"], "#141414")
+        self.assertEqual(after_reset["colors"]["fgMuted"], "#969696")
+        self.assertEqual(after_reset["metrics"]["radius"], 8)
+        self.assertEqual(after_reset["metrics"]["radiusControl"], 6)
+        self.assertEqual(after_reset["metrics"]["radiusInner"], 4)
+        self.assertEqual(after_reset["metrics"]["rowHeight"], 28)
 
     def test_config_set_types_and_reset(self) -> None:
         self.assertEqual(self.run_cli("config", "set", "bar.enabled", "false").returncode, 0)
@@ -159,8 +180,13 @@ class VeyraCliTestCase(unittest.TestCase):
         self.assertFalse((self.user_veyra_dir / "config.json").exists())
         after_reset = json.loads(self.run_cli("config", "show").stdout)
         self.assertIs(after_reset["bar"]["enabled"], True)
-        self.assertEqual(after_reset["bar"]["height"], 34)
+        self.assertEqual(after_reset["bar"]["height"], 30)
+        self.assertIs(after_reset["bar"]["minimal"], True)
+        self.assertIs(after_reset["bar"]["showWindowTitle"], False)
         self.assertEqual(after_reset["bar"]["position"], "top")
+        self.assertEqual(after_reset["launcher"]["terminal"], "ghostty")
+        self.assertEqual(after_reset["greeter"]["session"], "niri")
+        self.assertEqual(after_reset["greeter"]["fallbackSession"], "ghostty")
 
     def test_config_presets_and_preset_application(self) -> None:
         listed = self.run_cli("config", "presets")
@@ -196,7 +222,7 @@ class VeyraCliTestCase(unittest.TestCase):
         self.assertEqual(balanced.returncode, 0, balanced.stderr)
         cfg_balanced = json.loads(self.run_cli("config", "show").stdout)
         theme_balanced = json.loads(self.run_cli("theme", "show").stdout)
-        self.assertEqual(cfg_balanced["bar"]["height"], 34)
+        self.assertEqual(cfg_balanced["bar"]["height"], 30)
         self.assertEqual(theme_balanced["metrics"]["gap"], 8)
         self.assertEqual(theme_balanced["metrics"]["radiusMd"], 6)
         self.assertEqual(theme_balanced["typography"]["sizeMd"], 13)
@@ -221,14 +247,14 @@ class VeyraCliTestCase(unittest.TestCase):
             existing_niri.read_text(encoding="utf-8"),
             (REPO_ROOT / "desktop" / "niri" / "config.kdl").read_text(encoding="utf-8"),
         )
-        self.assertTrue((self.xdg_config_home / "foot" / "foot.ini").is_file())
+        self.assertTrue((self.xdg_config_home / "ghostty" / "config").is_file())
         self.assertTrue((self.xdg_config_home / "fish" / "config.fish").is_file())
         self.assertTrue((self.xdg_config_home / "micro" / "settings.json").is_file())
         self.assertTrue((self.xdg_config_home / "quickshell" / "veyra" / "shell.qml").is_file())
 
-        for stub in ("niri.kdl", "foot.ini", "fish.fish"):
+        for stub in ("niri.kdl", "ghostty.conf", "fish.fish"):
             self.assertTrue((self.user_veyra_dir / stub).is_file())
-        for generated in ("foot-theme.ini", "niri-theme.kdl", "fish-theme.fish"):
+        for generated in ("ghostty-theme", "niri-theme.kdl", "fish-theme.fish"):
             self.assertTrue((self.user_veyra_dir / generated).is_file())
 
     def test_doctor_reports_health_and_detects_invalid_user_json(self) -> None:

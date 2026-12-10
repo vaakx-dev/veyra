@@ -30,22 +30,20 @@ ShellRoot {
         property bool awaitingResponse: false
         property bool echoResponse: false
         property string pendingPassword: ""
-        property int selectedSessionIndex: Config.greeterSession === "foot" ? 1 : 0
+        property bool rescueMode: Config.greeterSession === "ghostty"
 
         readonly property var sessions: [
-            { id: "niri", label: "niri", command: [Config.greeterSession || "niri-session"] },
-            { id: "foot", label: "foot", command: ["foot"] }
+            { id: "niri", label: "niri", command: [Config.greeterSession && Config.greeterSession !== "ghostty" ? Config.greeterSession : "niri-session"] },
+            { id: "ghostty", label: "ghostty", command: ["ghostty"] }
         ]
 
         function currentSession() {
-            const idx = Math.max(0, Math.min(sessions.length - 1, selectedSessionIndex))
-            return sessions[idx]
+            return rescueMode ? sessions[1] : sessions[0]
         }
 
-        function cycleSession(step) {
+        function toggleRescueMode() {
             if (authenticating) return
-            const count = sessions.length
-            selectedSessionIndex = (selectedSessionIndex + step + count) % count
+            rescueMode = !rescueMode
         }
 
         function resetAuthState(clearPassword) {
@@ -180,7 +178,7 @@ ShellRoot {
 
             Keys.onPressed: function(event) {
                 if (event.key === Qt.Key_F2) {
-                    greeterWindow.cycleSession(1)
+                    greeterWindow.toggleRescueMode()
                     event.accepted = true
                 } else if (event.key === Qt.Key_Escape) {
                     greeterWindow.cancelAuth()
@@ -191,7 +189,7 @@ ShellRoot {
             ColumnLayout {
                 anchors.centerIn: parent
                 width: 360
-                spacing: Theme.paddingLg
+                spacing: 20
 
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -202,8 +200,8 @@ ShellRoot {
                         Layout.alignment: Qt.AlignHCenter
                         text: greeterWindow.currentTime
                         color: Theme.fg
-                        font.family: Theme.monoFamily
-                        font.pixelSize: 42
+                        font.family: Theme.fontMono
+                        font.pixelSize: 44
                         font.weight: Font.Medium
                     }
 
@@ -211,15 +209,15 @@ ShellRoot {
                         Layout.alignment: Qt.AlignHCenter
                         text: greeterWindow.currentDate
                         color: Theme.fgMuted
-                        font.family: Theme.uiFamily
-                        font.pixelSize: Theme.sizeMd
+                        font.family: Theme.fontSans
+                        font.pixelSize: Theme.fontSize
                     }
                 }
 
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: formCol.implicitHeight + Theme.paddingLg * 2
-                    radius: Theme.radiusLg
+                    implicitHeight: formCol.implicitHeight + 48
+                    radius: Theme.radius
                     color: Theme.surface
                     border.color: Theme.border
                     border.width: Theme.borderWidth
@@ -227,8 +225,8 @@ ShellRoot {
                     ColumnLayout {
                         id: formCol
                         anchors.fill: parent
-                        anchors.margins: Theme.paddingLg
-                        spacing: Theme.paddingMd
+                        anchors.margins: 24
+                        spacing: 12
 
                         RowLayout {
                             Layout.fillWidth: true
@@ -237,7 +235,7 @@ ShellRoot {
                             Text {
                                 text: "Veyra"
                                 color: Theme.fg
-                                font.family: Theme.uiFamily
+                                font.family: Theme.fontSans
                                 font.pixelSize: Theme.sizeLg
                                 font.weight: Font.DemiBold
                             }
@@ -247,8 +245,8 @@ ShellRoot {
                             Text {
                                 visible: Config.greeterShowHostname && greeterWindow.hostname.length > 0
                                 text: greeterWindow.hostname
-                                color: Theme.fgSubtle
-                                font.family: Theme.monoFamily
+                                color: Theme.fgMuted
+                                font.family: Theme.fontMono
                                 font.pixelSize: Theme.sizeXs
                             }
                         }
@@ -256,9 +254,9 @@ ShellRoot {
                         Rectangle {
                             Layout.fillWidth: true
                             height: 36
-                            radius: Theme.radiusSm
-                            color: Theme.surfaceElevated
-                            border.color: userInput.activeFocus ? Theme.borderFocus : Theme.border
+                            radius: Theme.radiusControl
+                            color: Theme.surfaceAlt
+                            border.color: userInput.activeFocus ? Theme.borderFocus : "transparent"
                             border.width: Theme.borderWidth
 
                             Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
@@ -266,25 +264,25 @@ ShellRoot {
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.left: parent.left
-                                anchors.leftMargin: Theme.paddingMd
+                                anchors.leftMargin: 10
                                 text: "Username"
-                                color: Theme.fgSubtle
-                                font.family: Theme.uiFamily
-                                font.pixelSize: Theme.sizeMd
+                                color: Theme.fgMuted
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.fontSize
                                 visible: userInput.text.length === 0
                             }
 
                             TextInput {
                                 id: userInput
                                 anchors.fill: parent
-                                anchors.leftMargin: Theme.paddingMd
-                                anchors.rightMargin: Theme.paddingMd
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
                                 verticalAlignment: TextInput.AlignVCenter
                                 color: Theme.fg
                                 selectionColor: Theme.accent
-                                selectedTextColor: Theme.accentFg
-                                font.family: Theme.uiFamily
-                                font.pixelSize: Theme.sizeMd
+                                selectedTextColor: Theme.onAccent
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.fontSize
                                 enabled: !greeterWindow.authenticating
                                 text: Quickshell.env("USER") || ""
                                 focus: true
@@ -302,11 +300,11 @@ ShellRoot {
                         Rectangle {
                             Layout.fillWidth: true
                             height: 36
-                            radius: Theme.radiusSm
-                            color: Theme.surfaceElevated
+                            radius: Theme.radiusControl
+                            color: Theme.surfaceAlt
                             border.color: greeterWindow.statusError
                                 ? Theme.danger
-                                : (passInput.activeFocus ? Theme.borderFocus : Theme.border)
+                                : (passInput.activeFocus ? Theme.borderFocus : "transparent")
                             border.width: Theme.borderWidth
 
                             Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
@@ -314,28 +312,28 @@ ShellRoot {
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.left: parent.left
-                                anchors.leftMargin: Theme.paddingMd
+                                anchors.leftMargin: 10
                                 text: "Password"
-                                color: Theme.fgSubtle
-                                font.family: Theme.uiFamily
-                                font.pixelSize: Theme.sizeMd
+                                color: Theme.fgMuted
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.fontSize
                                 visible: passInput.text.length === 0
                             }
 
                             TextInput {
                                 id: passInput
                                 anchors.fill: parent
-                                anchors.leftMargin: Theme.paddingMd
-                                anchors.rightMargin: Theme.paddingMd
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
                                 verticalAlignment: TextInput.AlignVCenter
                                 echoMode: greeterWindow.echoResponse ? TextInput.Normal : TextInput.Password
                                 color: Theme.fg
                                 selectionColor: Theme.accent
-                                selectedTextColor: Theme.accentFg
-                                font.family: Theme.uiFamily
-                                font.pixelSize: Theme.sizeMd
+                                selectedTextColor: Theme.onAccent
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.fontSize
                                 enabled: !greeterWindow.authenticating || greeterWindow.awaitingResponse
-                                KeyNavigation.tab: sessionSelector
+                                KeyNavigation.tab: signInButton
                                 KeyNavigation.backtab: userInput
                                 onTextChanged: {
                                     if (greeterWindow.statusError && text.length > 0) {
@@ -347,114 +345,41 @@ ShellRoot {
                             }
                         }
 
-                        RowLayout {
+                        Rectangle {
+                            id: signInButton
                             Layout.fillWidth: true
-                            spacing: Theme.gap
+                            height: 34
+                            radius: Theme.radiusControl
+                            color: Theme.fg
+                            opacity: greeterWindow.authenticating && !greeterWindow.awaitingResponse
+                                ? 0.5
+                                : (signInArea.containsMouse ? 0.88 : 1.0)
+                            border.color: signInButton.activeFocus ? Theme.borderFocus : "transparent"
+                            border.width: Theme.borderWidth
+                            activeFocusOnTab: true
+                            KeyNavigation.tab: rescueToggle
+                            KeyNavigation.backtab: passInput
 
-                            Rectangle {
-                                id: sessionSelector
-                                height: 30
-                                implicitWidth: sessionRow.implicitWidth + 6
-                                radius: Theme.radiusMd
-                                color: Theme.surfaceElevated
-                                border.color: sessionSelector.activeFocus ? Theme.borderFocus : Theme.border
-                                border.width: Theme.borderWidth
-                                activeFocusOnTab: true
-                                KeyNavigation.tab: signInButton
-                                KeyNavigation.backtab: passInput
+                            Behavior on opacity { NumberAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
-                                Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+                            Keys.onReturnPressed: greeterWindow.submitLogin()
+                            Keys.onSpacePressed: greeterWindow.submitLogin()
 
-                                Keys.onLeftPressed: greeterWindow.cycleSession(-1)
-                                Keys.onRightPressed: greeterWindow.cycleSession(1)
-                                Keys.onSpacePressed: greeterWindow.cycleSession(1)
-                                Keys.onReturnPressed: greeterWindow.cycleSession(1)
-
-                                RowLayout {
-                                    id: sessionRow
-                                    anchors.centerIn: parent
-                                    spacing: 2
-
-                                    Repeater {
-                                        model: greeterWindow.sessions
-
-                                        Rectangle {
-                                            required property var modelData
-                                            required property int index
-                                            readonly property bool isSelected: index === greeterWindow.selectedSessionIndex
-
-                                            implicitWidth: sessText.implicitWidth + 16
-                                            height: 24
-                                            radius: Theme.radiusSm
-                                            color: isSelected
-                                                ? Theme.accent
-                                                : (sessArea.containsMouse ? Theme.surfaceHover : "transparent")
-
-                                            Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                                            Text {
-                                                id: sessText
-                                                anchors.centerIn: parent
-                                                text: modelData.label
-                                                color: isSelected ? Theme.accentFg : Theme.fgMuted
-                                                font.family: Theme.monoFamily
-                                                font.pixelSize: Theme.sizeXs
-                                                font.weight: isSelected ? Font.DemiBold : Font.Normal
-                                            }
-
-                                            MouseArea {
-                                                id: sessArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: {
-                                                    if (!greeterWindow.authenticating) {
-                                                        greeterWindow.selectedSessionIndex = index
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            Text {
+                                anchors.centerIn: parent
+                                text: greeterWindow.authenticating && !greeterWindow.awaitingResponse ? "..." : "Sign in"
+                                color: Theme.onAccent
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.sizeSm
+                                font.weight: Font.Medium
                             }
 
-                            Item { Layout.fillWidth: true }
-
-                            Rectangle {
-                                id: signInButton
-                                width: 88
-                                height: 30
-                                radius: Theme.radiusSm
-                                color: greeterWindow.authenticating && !greeterWindow.awaitingResponse
-                                    ? Theme.surfaceHover
-                                    : (signInArea.containsMouse ? Theme.fg : Theme.accent)
-                                border.color: signInButton.activeFocus ? Theme.borderFocus : "transparent"
-                                border.width: Theme.borderWidth
-                                activeFocusOnTab: true
-                                KeyNavigation.tab: Config.greeterShowPowerActions ? rebootButton : userInput
-                                KeyNavigation.backtab: sessionSelector
-
-                                Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                                Keys.onReturnPressed: greeterWindow.submitLogin()
-                                Keys.onSpacePressed: greeterWindow.submitLogin()
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: greeterWindow.authenticating && !greeterWindow.awaitingResponse ? "..." : "Sign in"
-                                    color: greeterWindow.authenticating && !greeterWindow.awaitingResponse ? Theme.fgMuted : Theme.accentFg
-                                    font.family: Theme.uiFamily
-                                    font.pixelSize: Theme.sizeSm
-                                    font.weight: Font.Medium
-                                }
-
-                                MouseArea {
-                                    id: signInArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: greeterWindow.submitLogin()
-                                }
+                            MouseArea {
+                                id: signInArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: greeterWindow.submitLogin()
                             }
                         }
 
@@ -463,91 +388,144 @@ ShellRoot {
                             visible: greeterWindow.statusMessage.length > 0
                             text: greeterWindow.statusMessage
                             color: greeterWindow.statusError ? Theme.danger : Theme.fgMuted
-                            font.family: Theme.uiFamily
+                            font.family: Theme.fontSans
                             font.pixelSize: Theme.sizeXs
                             wrapMode: Text.WordWrap
                         }
                     }
                 }
+            }
+
+            Rectangle {
+                id: rescueToggle
+                anchors.left: parent.left
+                anchors.bottom: parent.bottom
+                anchors.margins: 16
+                implicitWidth: rescueRow.implicitWidth + 14
+                height: 26
+                radius: Theme.radiusControl
+                color: greeterWindow.rescueMode
+                    ? Theme.surfaceAlt
+                    : (rescueArea.containsMouse ? Theme.surface : "transparent")
+                border.color: rescueToggle.activeFocus
+                    ? Theme.borderFocus
+                    : (greeterWindow.rescueMode ? Theme.border : "transparent")
+                border.width: Theme.borderWidth
+                activeFocusOnTab: true
+                KeyNavigation.tab: Config.greeterShowPowerActions ? rebootButton : userInput
+                KeyNavigation.backtab: signInButton
+
+                Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+
+                Keys.onReturnPressed: greeterWindow.toggleRescueMode()
+                Keys.onSpacePressed: greeterWindow.toggleRescueMode()
 
                 RowLayout {
-                    Layout.alignment: Qt.AlignHCenter
-                    spacing: Theme.paddingSm
-                    visible: Config.greeterShowPowerActions
+                    id: rescueRow
+                    anchors.centerIn: parent
+                    spacing: 6
 
                     Rectangle {
-                        id: rebootButton
-                        implicitWidth: rebootLabel.implicitWidth + 16
-                        height: 26
-                        radius: Theme.radiusSm
-                        color: rebootArea.containsMouse ? Theme.surfaceHover : "transparent"
-                        border.color: rebootButton.activeFocus ? Theme.borderFocus : "transparent"
-                        border.width: Theme.borderWidth
-                        activeFocusOnTab: true
-                        KeyNavigation.tab: poweroffButton
-                        KeyNavigation.backtab: signInButton
-
-                        Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                        Keys.onReturnPressed: Quickshell.execDetached(["systemctl", "reboot"])
-                        Keys.onSpacePressed: Quickshell.execDetached(["systemctl", "reboot"])
-
-                        Text {
-                            id: rebootLabel
-                            anchors.centerIn: parent
-                            text: "Reboot"
-                            color: rebootArea.containsMouse ? Theme.fg : Theme.fgMuted
-                            font.family: Theme.uiFamily
-                            font.pixelSize: Theme.sizeSm
-                        }
-
-                        MouseArea {
-                            id: rebootArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: Quickshell.execDetached(["systemctl", "reboot"])
-                        }
+                        width: 5
+                        height: 5
+                        radius: 1
+                        color: greeterWindow.rescueMode ? Theme.fg : Theme.fgMuted
+                        opacity: greeterWindow.rescueMode ? 1.0 : 0.5
                     }
 
                     Text {
-                        text: "·"
-                        color: Theme.fgSubtle
+                        text: greeterWindow.rescueMode ? "ghostty" : "niri"
+                        color: greeterWindow.rescueMode
+                            ? Theme.fg
+                            : (rescueArea.containsMouse ? Theme.fg : Theme.fgMuted)
+                        font.family: Theme.fontMono
+                        font.pixelSize: Theme.sizeXs
+                    }
+                }
+
+                MouseArea {
+                    id: rescueArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: greeterWindow.toggleRescueMode()
+                }
+            }
+
+            RowLayout {
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: 16
+                spacing: 4
+                visible: Config.greeterShowPowerActions
+
+                Rectangle {
+                    id: rebootButton
+                    implicitWidth: rebootLabel.implicitWidth + 14
+                    height: 26
+                    radius: Theme.radiusControl
+                    color: rebootArea.containsMouse ? Theme.surface : "transparent"
+                    border.color: rebootButton.activeFocus ? Theme.borderFocus : "transparent"
+                    border.width: Theme.borderWidth
+                    activeFocusOnTab: true
+                    KeyNavigation.tab: poweroffButton
+                    KeyNavigation.backtab: rescueToggle
+
+                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+
+                    Keys.onReturnPressed: Quickshell.execDetached(["systemctl", "reboot"])
+                    Keys.onSpacePressed: Quickshell.execDetached(["systemctl", "reboot"])
+
+                    Text {
+                        id: rebootLabel
+                        anchors.centerIn: parent
+                        text: "Reboot"
+                        color: rebootArea.containsMouse ? Theme.fg : Theme.fgMuted
+                        font.family: Theme.fontSans
+                        font.pixelSize: Theme.sizeXs
                     }
 
-                    Rectangle {
-                        id: poweroffButton
-                        implicitWidth: poweroffLabel.implicitWidth + 16
-                        height: 26
-                        radius: Theme.radiusSm
-                        color: poweroffArea.containsMouse ? Theme.surfaceHover : "transparent"
-                        border.color: poweroffButton.activeFocus ? Theme.borderFocus : "transparent"
-                        border.width: Theme.borderWidth
-                        activeFocusOnTab: true
-                        KeyNavigation.tab: userInput
-                        KeyNavigation.backtab: rebootButton
+                    MouseArea {
+                        id: rebootArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: Quickshell.execDetached(["systemctl", "reboot"])
+                    }
+                }
 
-                        Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+                Rectangle {
+                    id: poweroffButton
+                    implicitWidth: poweroffLabel.implicitWidth + 14
+                    height: 26
+                    radius: Theme.radiusControl
+                    color: poweroffArea.containsMouse ? Theme.surface : "transparent"
+                    border.color: poweroffButton.activeFocus ? Theme.borderFocus : "transparent"
+                    border.width: Theme.borderWidth
+                    activeFocusOnTab: true
+                    KeyNavigation.tab: userInput
+                    KeyNavigation.backtab: rebootButton
 
-                        Keys.onReturnPressed: Quickshell.execDetached(["systemctl", "poweroff"])
-                        Keys.onSpacePressed: Quickshell.execDetached(["systemctl", "poweroff"])
+                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
-                        Text {
-                            id: poweroffLabel
-                            anchors.centerIn: parent
-                            text: "Power off"
-                            color: poweroffArea.containsMouse ? Theme.fg : Theme.fgMuted
-                            font.family: Theme.uiFamily
-                            font.pixelSize: Theme.sizeSm
-                        }
+                    Keys.onReturnPressed: Quickshell.execDetached(["systemctl", "poweroff"])
+                    Keys.onSpacePressed: Quickshell.execDetached(["systemctl", "poweroff"])
 
-                        MouseArea {
-                            id: poweroffArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: Quickshell.execDetached(["systemctl", "poweroff"])
-                        }
+                    Text {
+                        id: poweroffLabel
+                        anchors.centerIn: parent
+                        text: "Power off"
+                        color: poweroffArea.containsMouse ? Theme.fg : Theme.fgMuted
+                        font.family: Theme.fontSans
+                        font.pixelSize: Theme.sizeXs
+                    }
+
+                    MouseArea {
+                        id: poweroffArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: Quickshell.execDetached(["systemctl", "poweroff"])
                     }
                 }
             }

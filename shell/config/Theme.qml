@@ -19,43 +19,59 @@ Singleton {
     readonly property string name: (data && data.name) ? String(data.name) : "veyra-monochrome-dark"
     readonly property string mode: (data && data.mode) ? String(data.mode) : "dark"
 
-    readonly property color bg: colorOf("bg", "#0e0f11")
-    readonly property color surface: colorOf("surface", "#15171a")
-    readonly property color surfaceElevated: colorOf("surfaceElevated", "#1c1f24")
-    readonly property color surfaceHover: colorOf("surfaceHover", "#24282e")
-    readonly property color border: colorOf("border", "#2a2f36")
-    readonly property color borderFocus: colorOf("borderFocus", "#5a6270")
-    readonly property color fg: colorOf("fg", "#eceef2")
-    readonly property color fgMuted: colorOf("fgMuted", "#9aa2ae")
-    readonly property color fgSubtle: colorOf("fgSubtle", "#666e7a")
-    readonly property color accent: colorOf("accent", "#e4e7ec")
-    readonly property color accentFg: colorOf("accentFg", "#0e0f11")
-    readonly property color danger: colorOf("danger", "#d96b6b")
-    readonly property color warning: colorOf("warning", "#d6a45b")
-    readonly property color success: colorOf("success", "#6ec28b")
+    readonly property color bg: colorOfKeys(["bg", "frame"], "#141414")
+    readonly property color frame: bg
+    readonly property color canvas: colorOfKeys(["canvas"], "#1a1a1a")
+    readonly property color surface: colorOfKeys(["surface"], "#1f1f1f")
+    readonly property color surfaceAlt: colorOfKeys(["surfaceAlt", "raised", "surfaceElevated"], "#2a2a2a")
+    readonly property color raised: surfaceAlt
+    readonly property color surfaceElevated: surfaceAlt
+    readonly property color surfaceHover: colorOfKeys(["surfaceHover", "surfaceAlt", "raised"], "#2a2a2a")
+    readonly property color border: colorOfKeys(["border"], "#f2f2f21a")
+    readonly property color hairline: colorOfKeys(["hairline", "border"], "#f2f2f214")
+    readonly property color borderFocus: colorOfKeys(["borderFocus"], "#f2f2f238")
+    readonly property color fg: colorOfKeys(["fg"], "#f2f2f2")
+    readonly property color onAccent: colorOfKeys(["onAccent", "accentFg"], "#141414")
+    readonly property color accentFg: onAccent
+    readonly property color fgMuted: colorOfKeys(["fgMuted"], "#969696")
+    readonly property color fgSubtle: colorOfKeys(["fgSubtle"], "#6b6b6b")
+    readonly property color accent: colorOfKeys(["accent"], "#f2f2f2")
+    readonly property color danger: colorOfKeys(["danger"], "#d96b6b")
+    readonly property color warning: colorOfKeys(["warning"], "#d6a45b")
+    readonly property color success: colorOfKeys(["success"], "#6ec28b")
+    readonly property color scrim: colorOfKeys(["scrim"], "#00000099")
 
-    readonly property string uiFamily: nested("typography", "uiFamily", "Inter")
-    readonly property string monoFamily: nested("typography", "monoFamily", "JetBrainsMono Nerd Font")
-    readonly property int sizeXs: nested("typography", "sizeXs", 11)
-    readonly property int sizeSm: nested("typography", "sizeSm", 12)
-    readonly property int sizeMd: nested("typography", "sizeMd", 13)
-    readonly property int sizeLg: nested("typography", "sizeLg", 16)
-    readonly property int sizeXl: nested("typography", "sizeXl", 22)
-    readonly property int weightRegular: nested("typography", "weightRegular", 400)
-    readonly property int weightMedium: nested("typography", "weightMedium", 500)
-    readonly property int weightSemibold: nested("typography", "weightSemibold", 600)
+    readonly property string fontSans: nestedKeys("typography", ["fontSans", "uiFamily"], "Inter")
+    readonly property string fontMono: nestedKeys("typography", ["fontMono", "monoFamily"], "JetBrainsMono Nerd Font")
+    readonly property string uiFamily: fontSans
+    readonly property string monoFamily: fontMono
+    readonly property int fontSize: nestedKeys("typography", ["fontSize", "sizeMd"], 13)
+    readonly property int sizeXs: nestedKeys("typography", ["sizeXs"], 11)
+    readonly property int sizeSm: nestedKeys("typography", ["sizeSm"], 12)
+    readonly property int sizeMd: fontSize
+    readonly property int sizeLg: nestedKeys("typography", ["sizeLg"], 15)
+    readonly property int sizeXl: nestedKeys("typography", ["sizeXl"], 22)
+    readonly property int weightRegular: nestedKeys("typography", ["weightRegular"], 400)
+    readonly property int weightMedium: nestedKeys("typography", ["weightMedium"], 500)
+    readonly property int weightSemibold: nestedKeys("typography", ["weightSemibold"], 600)
 
-    readonly property int radiusSm: nested("metrics", "radiusSm", 4)
-    readonly property int radiusMd: nested("metrics", "radiusMd", 6)
-    readonly property int radiusLg: nested("metrics", "radiusLg", 8)
-    readonly property int gap: nested("metrics", "gap", 8)
-    readonly property int paddingSm: nested("metrics", "paddingSm", 6)
-    readonly property int paddingMd: nested("metrics", "paddingMd", 10)
-    readonly property int paddingLg: nested("metrics", "paddingLg", 16)
-    readonly property int borderWidth: nested("metrics", "borderWidth", 1)
+    readonly property int radius: nestedKeys("metrics", ["radius", "radiusLg"], 8)
+    readonly property int radiusControl: nestedKeys("metrics", ["radiusControl", "radiusMd"], 6)
+    readonly property int radiusInner: nestedKeys("metrics", ["radiusInner", "radiusSm"], 4)
+    readonly property int radiusLg: radius
+    readonly property int radiusMd: radiusControl
+    readonly property int radiusSm: radiusInner
+    readonly property int panelPadding: nestedKeys("metrics", ["panelPadding"], 4)
+    readonly property int itemGap: nestedKeys("metrics", ["itemGap"], 2)
+    readonly property int rowHeight: nestedKeys("metrics", ["rowHeight"], 28)
+    readonly property int gap: nestedKeys("metrics", ["gap"], 8)
+    readonly property int paddingSm: nestedKeys("metrics", ["paddingSm"], 4)
+    readonly property int paddingMd: nestedKeys("metrics", ["paddingMd"], 8)
+    readonly property int paddingLg: nestedKeys("metrics", ["paddingLg"], 16)
+    readonly property int borderWidth: nestedKeys("metrics", ["borderWidth"], 1)
 
-    readonly property int motionMs: nested("motion", "durationMs", 150)
-    readonly property string motionEasing: nested("motion", "easing", "OutCubic")
+    readonly property int motionMs: nestedKeys("motion", ["motionMs", "durationMs"], 150)
+    readonly property string motionEasing: nestedKeys("motion", ["easing"], "OutCubic")
 
     function expandHome(path) {
         if (!path) return ""
@@ -64,16 +80,40 @@ Singleton {
         return path
     }
 
+    function toQmlColor(val) {
+        if (typeof val !== "string") return val
+        if (val.length === 9 && val.charAt(0) === "#") {
+            return "#" + val.slice(7, 9) + val.slice(1, 7)
+        }
+        return val
+    }
+
     function colorOf(key, fallback) {
-        return (data && data.colors && data.colors[key] !== undefined && data.colors[key] !== null)
-            ? data.colors[key]
-            : fallback
+        return colorOfKeys([key], fallback)
+    }
+
+    function colorOfKeys(keys, fallback) {
+        if (data && data.colors) {
+            for (let i = 0; i < keys.length; i++) {
+                const v = data.colors[keys[i]]
+                if (v !== undefined && v !== null) return toQmlColor(v)
+            }
+        }
+        return toQmlColor(fallback)
     }
 
     function nested(section, key, fallback) {
-        return (data && data[section] && data[section][key] !== undefined && data[section][key] !== null)
-            ? data[section][key]
-            : fallback
+        return nestedKeys(section, [key], fallback)
+    }
+
+    function nestedKeys(section, keys, fallback) {
+        if (data && data[section]) {
+            for (let i = 0; i < keys.length; i++) {
+                const v = data[section][keys[i]]
+                if (v !== undefined && v !== null) return v
+            }
+        }
+        return fallback
     }
 
     function mergeSection(a, b) {

@@ -132,12 +132,12 @@ PanelWindow {
         id: modal
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        anchors.topMargin: 88
-        width: Config.launcherWidth
-        implicitHeight: contentCol.implicitHeight + Theme.paddingMd * 2
-        radius: Theme.radiusLg
+        anchors.topMargin: 72
+        width: Math.max(520, Math.min(600, Config.launcherWidth))
+        implicitHeight: contentCol.implicitHeight + Theme.panelPadding * 2
+        radius: Theme.radius
         color: Theme.surface
-        border.color: Theme.borderFocus
+        border.color: Theme.border
         border.width: Theme.borderWidth
         opacity: launcher.open ? 1 : 0
         scale: launcher.open ? 1.0 : 0.98
@@ -152,41 +152,37 @@ PanelWindow {
         ColumnLayout {
             id: contentCol
             anchors.fill: parent
-            anchors.margins: Theme.paddingMd
-            spacing: Theme.gap
+            anchors.margins: Theme.panelPadding
+            spacing: Theme.panelPadding
 
             Rectangle {
                 Layout.fillWidth: true
-                height: 38
-                radius: Theme.radiusSm
-                color: Theme.surfaceElevated
-                border.color: searchInput.activeFocus ? Theme.borderFocus : Theme.border
-                border.width: Theme.borderWidth
-
-                Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+                height: 32
+                radius: Theme.radiusControl
+                color: Theme.surfaceAlt
 
                 Text {
                     anchors.left: parent.left
-                    anchors.leftMargin: Theme.paddingMd
+                    anchors.leftMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Search applications or run a command..."
-                    color: Theme.fgSubtle
-                    font.family: Theme.uiFamily
-                    font.pixelSize: Theme.sizeMd
+                    text: "Search..."
+                    color: Theme.fgMuted
+                    font.family: Theme.fontSans
+                    font.pixelSize: Theme.fontSize
                     visible: searchInput.text.length === 0
                 }
 
                 TextInput {
                     id: searchInput
                     anchors.fill: parent
-                    anchors.leftMargin: Theme.paddingMd
-                    anchors.rightMargin: Theme.paddingMd
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
                     verticalAlignment: TextInput.AlignVCenter
                     color: Theme.fg
                     selectionColor: Theme.accent
-                    selectedTextColor: Theme.accentFg
-                    font.family: Theme.uiFamily
-                    font.pixelSize: Theme.sizeMd
+                    selectedTextColor: Theme.onAccent
+                    font.family: Theme.fontSans
+                    font.pixelSize: Theme.fontSize
                     text: launcher.query
                     onTextChanged: launcher.query = text
                     onAccepted: launcher.launchSelected()
@@ -208,12 +204,13 @@ PanelWindow {
             ListView {
                 id: resultsView
                 Layout.fillWidth: true
-                readonly property int rowHeight: 40
                 readonly property int visibleRows: Math.min(launcher.results.length, Config.launcherMaxResults)
-                Layout.preferredHeight: visibleRows > 0 ? (visibleRows * rowHeight + Math.max(0, visibleRows - 1) * spacing) : 0
+                Layout.preferredHeight: visibleRows > 0
+                    ? (visibleRows * Theme.rowHeight + Math.max(0, visibleRows - 1) * spacing)
+                    : 0
                 visible: launcher.results.length > 0
                 clip: true
-                spacing: 4
+                spacing: Theme.itemGap
                 model: launcher.results
                 currentIndex: launcher.selectedIndex
                 boundsBehavior: Flickable.StopAtBounds
@@ -226,27 +223,25 @@ PanelWindow {
                     readonly property string subtitle: modelData.comment || modelData.genericName || ""
 
                     width: resultsView.width
-                    height: resultsView.rowHeight
-                    radius: Theme.radiusSm
+                    height: Theme.rowHeight
+                    radius: Theme.radiusControl
                     color: isSelected
-                        ? Theme.surfaceHover
-                        : (rowArea.containsMouse ? Theme.surfaceElevated : "transparent")
-                    border.color: isSelected ? Theme.borderFocus : "transparent"
-                    border.width: Theme.borderWidth
+                        ? Theme.surfaceAlt
+                        : (rowArea.containsMouse ? Theme.canvas : "transparent")
 
                     Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: Theme.paddingMd
-                        anchors.rightMargin: Theme.paddingMd
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
                         spacing: Theme.gap
 
                         Text {
                             text: modelData.name || "Unnamed"
                             color: Theme.fg
-                            font.family: Theme.uiFamily
-                            font.pixelSize: Theme.sizeMd
+                            font.family: Theme.fontSans
+                            font.pixelSize: Theme.fontSize
                             font.weight: isSelected ? Font.Medium : Font.Normal
                             elide: Text.ElideRight
                         }
@@ -257,10 +252,10 @@ PanelWindow {
                             visible: Config.launcherShowDescriptions && subtitle.length > 0
                             text: subtitle
                             color: Theme.fgMuted
-                            font.family: Theme.uiFamily
-                            font.pixelSize: Theme.sizeXs
+                            font.family: Theme.fontSans
+                            font.pixelSize: Theme.sizeSm
                             elide: Text.ElideRight
-                            Layout.maximumWidth: 260
+                            Layout.maximumWidth: 240
                         }
                     }
 
@@ -278,45 +273,23 @@ PanelWindow {
             Rectangle {
                 visible: launcher.results.length === 0
                 Layout.fillWidth: true
-                height: 36
-                radius: Theme.radiusSm
-                color: Theme.surfaceElevated
-                border.color: Theme.border
-                border.width: Theme.borderWidth
+                height: Theme.rowHeight
+                radius: Theme.radiusControl
+                color: "transparent"
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
-                    anchors.leftMargin: Theme.paddingMd
+                    anchors.leftMargin: 10
                     anchors.right: parent.right
-                    anchors.rightMargin: Theme.paddingMd
+                    anchors.rightMargin: 10
                     elide: Text.ElideRight
                     text: launcher.query.trim().length > 0
-                        ? ("Press Enter to run: " + launcher.query.trim())
-                        : "No applications found"
+                        ? ("Run: " + launcher.query.trim())
+                        : "No results"
                     color: Theme.fgMuted
-                    font.family: Theme.monoFamily
-                    font.pixelSize: Theme.sizeXs
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-
-                Text {
-                    text: launcher.results.length + " apps"
-                    color: Theme.fgSubtle
-                    font.family: Theme.monoFamily
-                    font.pixelSize: Theme.sizeXs
-                }
-
-                Item { Layout.fillWidth: true }
-
-                Text {
-                    text: "↑↓ navigate · Enter launch · Esc close"
-                    color: Theme.fgSubtle
-                    font.family: Theme.monoFamily
-                    font.pixelSize: Theme.sizeXs
+                    font.family: Theme.fontMono
+                    font.pixelSize: Theme.sizeSm
                 }
             }
         }

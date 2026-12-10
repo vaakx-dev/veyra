@@ -9,6 +9,7 @@ PanelWindow {
 
     property var toasts: []
     property int nextUid: 1
+    property double nowMs: Date.now()
 
     readonly property bool anchorTop: Config.notificationPosition.indexOf("bottom") === -1
     readonly property bool anchorRight: Config.notificationPosition.indexOf("left") === -1
@@ -19,16 +20,18 @@ PanelWindow {
         return "normal"
     }
 
-    function computeExpiryMs(urgency, requestedSec) {
+    function computeDurationMs(urgency, requestedSec) {
         if (urgency === "critical") return 0
         if (requestedSec !== undefined && requestedSec !== null && requestedSec > 0) {
-            return Date.now() + Math.round(requestedSec * 1000)
+            return Math.round(requestedSec * 1000)
         }
-        return Date.now() + Config.notificationTimeoutMs
+        return Config.notificationTimeoutMs
     }
 
     function push(title, body, urgency) {
         const urg = normalizeUrgency(urgency)
+        const now = Date.now()
+        const dur = computeDurationMs(urg, -1)
         const entry = {
             uid: nextUid++,
             summary: title || "Notification",
@@ -37,8 +40,11 @@ PanelWindow {
             urgency: urg,
             actions: [],
             notification: null,
-            expiresAt: computeExpiryMs(urg, -1)
+            createdAt: now,
+            durationMs: dur,
+            expiresAt: dur > 0 ? (now + dur) : 0
         }
+        nowMs = now
         const next = [entry].concat(toasts)
         while (next.length > Math.max(1, Config.notificationMaxVisible)) {
             const removed = next.pop()
@@ -54,6 +60,8 @@ PanelWindow {
         n.tracked = true
         const urg = normalizeUrgency(n.urgency)
         const uid = nextUid++
+        const now = Date.now()
+        const dur = computeDurationMs(urg, n.expireTimeout)
         const entry = {
             uid: uid,
             summary: n.summary || n.appName || "Notification",
@@ -62,13 +70,16 @@ PanelWindow {
             urgency: urg,
             actions: n.actions ? n.actions : [],
             notification: n,
-            expiresAt: computeExpiryMs(urg, n.expireTimeout)
+            createdAt: now,
+            durationMs: dur,
+            expiresAt: dur > 0 ? (now + dur) : 0
         }
 
         n.closed.connect(function() {
             notifications.removeByUid(uid, false)
         })
 
+        nowMs = now
         const next = [entry].concat(toasts)
         while (next.length > Math.max(1, Config.notificationMaxVisible)) {
             const removed = next.pop()
@@ -124,11 +135,12 @@ PanelWindow {
 
     Timer {
         id: expireSweep
-        interval: 250
+        interval: 100
         running: notifications.toasts.length > 0
         repeat: true
         onTriggered: {
             const now = Date.now()
+            notifications.nowMs = now
             const expired = []
             for (let i = 0; i < notifications.toasts.length; i++) {
                 const item = notifications.toasts[i]
@@ -150,10 +162,10 @@ PanelWindow {
         left: !anchorRight
     }
     margins {
-        top: anchorTop ? ((Config.barPosition !== "bottom" ? Config.barHeight : 0) + Config.barMargin * 2) : 0
-        bottom: !anchorTop ? ((Config.barPosition === "bottom" ? Config.barHeight : 0) + Config.barMargin * 2) : 0
-        right: anchorRight ? Config.barMargin : 0
-        left: !anchorRight ? Config.barMargin : 0
+        top: anchorTop ? ((Config.barPosition !== "bottom" ? Config.barHeight : 0) + 8) : 0
+        bottom: !anchorTop ? ((Config.barPosition === "bottom" ? Config.barHeight : 0) + 8) : 0
+        right: anchorRight ? 8 : 0
+        left: !anchorRight ? 8 : 0
     }
     implicitWidth: Config.notificationWidth
     implicitHeight: stack.implicitHeight
@@ -162,7 +174,7 @@ PanelWindow {
     ColumnLayout {
         id: stack
         anchors.fill: parent
-        spacing: Theme.gap
+        spacing: 6
 
         RowLayout {
             visible: notifications.toasts.length > 1
@@ -171,10 +183,10 @@ PanelWindow {
             Item { Layout.fillWidth: true }
 
             Rectangle {
-                implicitWidth: clearAllLabel.implicitWidth + Theme.paddingMd * 2
-                height: 24
-                radius: Theme.radiusSm
-                color: clearAllArea.containsMouse ? Theme.surfaceHover : Theme.surface
+                implicitWidth: clearAllLabel.implicitWidth + 14
+                height: 22
+                radius: Theme.radiusControl
+                color: clearAllArea.containsMouse ? Theme.surfaceAlt : Theme.surface
                 border.color: Theme.border
                 border.width: Theme.borderWidth
 
@@ -183,9 +195,9 @@ PanelWindow {
                 Text {
                     id: clearAllLabel
                     anchors.centerIn: parent
-                    text: "Clear all (" + notifications.toasts.length + ")"
-                    color: Theme.fgMuted
-                    font.family: Theme.uiFamily
+                    text: "Clear all"
+                    color: clearAllArea.containsMouse ? Theme.fg : Theme.fgMuted
+                    font.family: Theme.fontSans
                     font.pixelSize: Theme.sizeXs
                 }
 
@@ -207,58 +219,50 @@ PanelWindow {
                 required property var modelData
 
                 readonly property bool isCritical: modelData.urgency === "critical"
-                readonly property bool isLow: modelData.urgency === "low"
+                readonly property real remainingRatio: (modelData.durationMs > 0 && modelData.expiresAt > 0)
+                    ? Math.max(0, Math.min(1, (modelData.expiresAt - notifications.nowMs) / modelData.durationMs))
+                    : 0
 
                 Layout.fillWidth: true
-                implicitHeight: toastCol.implicitHeight + Theme.paddingMd * 2
-                radius: Theme.radiusMd
+                implicitHeight: toastCol.implicitHeight + 20 + (modelData.durationMs > 0 ? 4 : 0)
+                radius: Theme.radius
                 color: Theme.surface
-                border.color: isCritical ? Theme.danger : Theme.border
+                border.color: card.isCritical ? Theme.fg : Theme.border
                 border.width: Theme.borderWidth
-                opacity: isLow ? 0.92 : 1.0
-
-                Rectangle {
-                    visible: card.isCritical
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    anchors.margins: 1
-                    width: 3
-                    radius: 2
-                    color: Theme.danger
-                }
+                clip: true
 
                 ColumnLayout {
                     id: toastCol
-                    anchors.fill: parent
-                    anchors.margins: Theme.paddingMd
-                    anchors.leftMargin: card.isCritical ? (Theme.paddingMd + 4) : Theme.paddingMd
-                    spacing: 6
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 10
+                    spacing: 4
 
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.gap
 
                         Text {
-                            text: modelData.appName ? modelData.appName : (card.isCritical ? "Critical" : "System")
-                            color: card.isCritical ? Theme.danger : Theme.fgSubtle
-                            font.family: Theme.monoFamily
+                            text: modelData.appName ? modelData.appName : (card.isCritical ? "Alert" : "System")
+                            color: Theme.fgMuted
+                            font.family: Theme.fontMono
                             font.pixelSize: Theme.sizeXs
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                         }
 
                         Rectangle {
-                            width: 20
-                            height: 20
-                            radius: Theme.radiusSm
-                            color: dismissArea.containsMouse ? Theme.surfaceHover : "transparent"
+                            width: 18
+                            height: 18
+                            radius: Theme.radiusInner
+                            color: dismissArea.containsMouse ? Theme.surfaceAlt : "transparent"
 
                             Text {
                                 anchors.centerIn: parent
                                 text: "×"
                                 color: dismissArea.containsMouse ? Theme.fg : Theme.fgMuted
-                                font.family: Theme.uiFamily
+                                font.family: Theme.fontSans
                                 font.pixelSize: Theme.sizeSm
                             }
 
@@ -275,9 +279,9 @@ PanelWindow {
                     Text {
                         text: modelData.summary
                         color: Theme.fg
-                        font.family: Theme.uiFamily
-                        font.pixelSize: Theme.sizeSm
-                        font.weight: Font.DemiBold
+                        font.family: Theme.fontSans
+                        font.pixelSize: Theme.fontSize
+                        font.weight: Font.Medium
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
@@ -286,8 +290,8 @@ PanelWindow {
                         visible: modelData.body && modelData.body.length > 0
                         text: modelData.body
                         color: Theme.fgMuted
-                        font.family: Theme.uiFamily
-                        font.pixelSize: Theme.sizeXs
+                        font.family: Theme.fontSans
+                        font.pixelSize: Theme.sizeSm
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
@@ -295,19 +299,18 @@ PanelWindow {
                     Flow {
                         visible: modelData.actions && modelData.actions.length > 0
                         Layout.fillWidth: true
-                        spacing: 6
+                        Layout.topMargin: 2
+                        spacing: 4
 
                         Repeater {
                             model: modelData.actions || []
 
                             Rectangle {
                                 required property var modelData
-                                implicitWidth: actionText.implicitWidth + Theme.paddingMd * 2
-                                height: 24
-                                radius: Theme.radiusSm
-                                color: actionArea.containsMouse ? Theme.surfaceHover : Theme.surfaceElevated
-                                border.color: Theme.border
-                                border.width: Theme.borderWidth
+                                implicitWidth: actionText.implicitWidth + 14
+                                height: 22
+                                radius: Theme.radiusInner
+                                color: actionArea.containsMouse ? Theme.fg : Theme.surfaceAlt
 
                                 Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
@@ -315,8 +318,8 @@ PanelWindow {
                                     id: actionText
                                     anchors.centerIn: parent
                                     text: modelData.text || modelData.identifier || "Action"
-                                    color: Theme.fg
-                                    font.family: Theme.uiFamily
+                                    color: actionArea.containsMouse ? Theme.onAccent : Theme.fg
+                                    font.family: Theme.fontSans
                                     font.pixelSize: Theme.sizeXs
                                     font.weight: Font.Medium
                                 }
@@ -335,6 +338,26 @@ PanelWindow {
                                 }
                             }
                         }
+                    }
+                }
+
+                Rectangle {
+                    visible: modelData.durationMs > 0
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 2
+                    color: Theme.surfaceAlt
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: Math.max(0, Math.min(parent.width, parent.width * card.remainingRatio))
+                        color: Theme.fg
+                        opacity: 0.7
+
+                        Behavior on width { NumberAnimation { duration: 100; easing.type: Easing.Linear } }
                     }
                 }
             }

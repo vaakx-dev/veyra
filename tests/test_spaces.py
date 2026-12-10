@@ -133,8 +133,8 @@ class SpacesManagerAndBridgeTestCase(unittest.TestCase):
         self.assertIn(attach_plan["viewer"], ("wlvncc", "vncviewer"))
         self.assertTrue(attach_plan["fullscreen"])
 
-        exec_plan = bridge.exec_in_space("plan-box", ["foot", "-e", "fish"], dry_run=True)
-        self.assertEqual(exec_plan["command"], ["foot", "-e", "fish"])
+        exec_plan = bridge.exec_in_space("plan-box", ["ghostty", "-e", "fish"], dry_run=True)
+        self.assertEqual(exec_plan["command"], ["ghostty", "-e", "fish"])
         self.assertEqual(exec_plan["env"]["WAYLAND_DISPLAY"], "veyra-space-plan-box")
 
         shot_target = str(self.root / "out.png")
@@ -199,10 +199,10 @@ class SpacesManagerAndBridgeTestCase(unittest.TestCase):
             attach_res.stdout,
         )
 
-        exec_res = self.run_cli("space", "exec", "dev_1", "--", "foot", "-e", "fish", "--dry-run")
+        exec_res = self.run_cli("space", "exec", "dev_1", "--", "ghostty", "-e", "fish", "--dry-run")
         self.assertEqual(exec_res.returncode, 0, exec_res.stderr)
         self.assertIn("WAYLAND_DISPLAY=veyra-space-dev_1", exec_res.stdout)
-        self.assertIn("foot -e fish", exec_res.stdout)
+        self.assertIn("ghostty -e fish", exec_res.stdout)
 
         shot_res = self.run_cli("space", "screenshot", "dev_1", "capture.png", "--dry-run")
         self.assertEqual(shot_res.returncode, 0, shot_res.stderr)

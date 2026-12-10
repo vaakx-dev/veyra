@@ -19,31 +19,43 @@ PanelWindow {
     ]
 
     readonly property var layoutPresets: [
-        { id: "compact", label: "Compact", barHeight: 28, gap: 4, radiusMd: 4, sizeMd: 12 },
-        { id: "balanced", label: "Balanced", barHeight: 34, gap: 8, radiusMd: 6, sizeMd: 13 },
-        { id: "spacious", label: "Spacious", barHeight: 40, gap: 12, radiusMd: 8, sizeMd: 14 }
+        { id: "compact", label: "Compact", barHeight: 26, gap: 4, radiusControl: 4, fontSize: 12 },
+        { id: "balanced", label: "Balanced", barHeight: 30, gap: 8, radiusControl: 6, fontSize: 13 },
+        { id: "spacious", label: "Spacious", barHeight: 36, gap: 12, radiusControl: 8, fontSize: 14 }
     ]
 
     readonly property var layoutPresetPayloads: ({
         "compact": {
-            "config": { "bar": { "height": 28, "margin": 4 } },
+            "config": { "bar": { "height": 26, "margin": 0 } },
             "theme": {
-                "metrics": { "gap": 4, "radiusSm": 2, "radiusMd": 4, "radiusLg": 6, "paddingSm": 4, "paddingMd": 8, "paddingLg": 12 },
-                "typography": { "sizeXs": 10, "sizeSm": 11, "sizeMd": 12, "sizeLg": 15, "sizeXl": 20 }
+                "metrics": {
+                    "gap": 4, "radius": 6, "radiusControl": 4, "radiusInner": 2,
+                    "radiusLg": 6, "radiusMd": 4, "radiusSm": 2,
+                    "panelPadding": 4, "itemGap": 2, "rowHeight": 26
+                },
+                "typography": { "fontSize": 12, "sizeXs": 10, "sizeSm": 11, "sizeMd": 12, "sizeLg": 14, "sizeXl": 20 }
             }
         },
         "balanced": {
-            "config": { "bar": { "height": 34, "margin": 8 } },
+            "config": { "bar": { "height": 30, "margin": 0 } },
             "theme": {
-                "metrics": { "gap": 8, "radiusSm": 4, "radiusMd": 6, "radiusLg": 8, "paddingSm": 6, "paddingMd": 10, "paddingLg": 16 },
-                "typography": { "sizeXs": 11, "sizeSm": 12, "sizeMd": 13, "sizeLg": 16, "sizeXl": 22 }
+                "metrics": {
+                    "gap": 8, "radius": 8, "radiusControl": 6, "radiusInner": 4,
+                    "radiusLg": 8, "radiusMd": 6, "radiusSm": 4,
+                    "panelPadding": 4, "itemGap": 2, "rowHeight": 28
+                },
+                "typography": { "fontSize": 13, "sizeXs": 11, "sizeSm": 12, "sizeMd": 13, "sizeLg": 15, "sizeXl": 22 }
             }
         },
         "spacious": {
-            "config": { "bar": { "height": 40, "margin": 12 } },
+            "config": { "bar": { "height": 36, "margin": 0 } },
             "theme": {
-                "metrics": { "gap": 12, "radiusSm": 6, "radiusMd": 8, "radiusLg": 10, "paddingSm": 8, "paddingMd": 12, "paddingLg": 20 },
-                "typography": { "sizeXs": 12, "sizeSm": 13, "sizeMd": 14, "sizeLg": 17, "sizeXl": 24 }
+                "metrics": {
+                    "gap": 12, "radius": 10, "radiusControl": 8, "radiusInner": 6,
+                    "radiusLg": 10, "radiusMd": 8, "radiusSm": 6,
+                    "panelPadding": 6, "itemGap": 4, "rowHeight": 32
+                },
+                "typography": { "fontSize": 14, "sizeXs": 12, "sizeSm": 13, "sizeMd": 14, "sizeLg": 16, "sizeXl": 24 }
             }
         }
     })
@@ -53,10 +65,12 @@ PanelWindow {
             "name": "veyra-monochrome-dark",
             "mode": "dark",
             "colors": {
-                "bg": "#0e0f11", "surface": "#15171a", "surfaceElevated": "#1c1f24",
-                "surfaceHover": "#24282e", "border": "#2a2f36", "borderFocus": "#5a6270",
-                "fg": "#eceef2", "fgMuted": "#9aa2ae", "fgSubtle": "#666e7a",
-                "accent": "#e4e7ec", "accentFg": "#0e0f11",
+                "bg": "#141414", "frame": "#141414", "canvas": "#1a1a1a",
+                "surface": "#1f1f1f", "surfaceAlt": "#2a2a2a", "raised": "#2a2a2a",
+                "surfaceElevated": "#2a2a2a", "surfaceHover": "#2a2a2a",
+                "border": "#f2f2f21a", "hairline": "#f2f2f214", "borderFocus": "#f2f2f238",
+                "fg": "#f2f2f2", "onAccent": "#141414", "accentFg": "#141414",
+                "fgMuted": "#969696", "fgSubtle": "#6b6b6b", "accent": "#f2f2f2",
                 "danger": "#d96b6b", "warning": "#d6a45b", "success": "#6ec28b"
             }
         },
@@ -64,10 +78,12 @@ PanelWindow {
             "name": "veyra-monochrome-light",
             "mode": "light",
             "colors": {
-                "bg": "#f4f5f7", "surface": "#ffffff", "surfaceElevated": "#eceef2",
-                "surfaceHover": "#e2e5eb", "border": "#d2d6de", "borderFocus": "#7a8290",
-                "fg": "#14161a", "fgMuted": "#525866", "fgSubtle": "#7f8694",
-                "accent": "#1c1f24", "accentFg": "#f4f5f7",
+                "bg": "#eeeeee", "frame": "#eeeeee", "canvas": "#f5f5f5",
+                "surface": "#ffffff", "surfaceAlt": "#e4e4e4", "raised": "#e4e4e4",
+                "surfaceElevated": "#e4e4e4", "surfaceHover": "#e4e4e4",
+                "border": "#1414141a", "hairline": "#14141414", "borderFocus": "#14141438",
+                "fg": "#141414", "onAccent": "#ffffff", "accentFg": "#ffffff",
+                "fgMuted": "#666666", "fgSubtle": "#8a8a8a", "accent": "#141414",
                 "danger": "#c44545", "warning": "#b5822a", "success": "#3d9460"
             }
         },
@@ -75,10 +91,12 @@ PanelWindow {
             "name": "veyra-slate",
             "mode": "dark",
             "colors": {
-                "bg": "#0d1117", "surface": "#141a22", "surfaceElevated": "#1b232e",
-                "surfaceHover": "#232d3b", "border": "#2a3545", "borderFocus": "#5c708a",
-                "fg": "#e6edf5", "fgMuted": "#8fa0b5", "fgSubtle": "#5f7085",
-                "accent": "#d8e4f2", "accentFg": "#0d1117",
+                "bg": "#111418", "frame": "#111418", "canvas": "#171b21",
+                "surface": "#1c2128", "surfaceAlt": "#262d36", "raised": "#262d36",
+                "surfaceElevated": "#262d36", "surfaceHover": "#262d36",
+                "border": "#e6edf51a", "hairline": "#e6edf514", "borderFocus": "#e6edf538",
+                "fg": "#e6edf5", "onAccent": "#111418", "accentFg": "#111418",
+                "fgMuted": "#8f9dad", "fgSubtle": "#637080", "accent": "#e6edf5",
                 "danger": "#e06c75", "warning": "#deb166", "success": "#6bc490"
             }
         },
@@ -86,10 +104,12 @@ PanelWindow {
             "name": "veyra-warm-mono",
             "mode": "dark",
             "colors": {
-                "bg": "#11100e", "surface": "#191714", "surfaceElevated": "#221f1b",
-                "surfaceHover": "#2b2722", "border": "#36312a", "borderFocus": "#6e6559",
-                "fg": "#f0ede6", "fgMuted": "#a8a093", "fgSubtle": "#736c61",
-                "accent": "#e8e3d8", "accentFg": "#11100e",
+                "bg": "#151412", "frame": "#151412", "canvas": "#1c1a17",
+                "surface": "#211f1c", "surfaceAlt": "#2c2924", "raised": "#2c2924",
+                "surfaceElevated": "#2c2924", "surfaceHover": "#2c2924",
+                "border": "#f0ede61a", "hairline": "#f0ede614", "borderFocus": "#f0ede638",
+                "fg": "#f0ede6", "onAccent": "#151412", "accentFg": "#151412",
+                "fgMuted": "#9e978b", "fgSubtle": "#706a60", "accent": "#f0ede6",
                 "danger": "#d96b6b", "warning": "#d9a959", "success": "#79bd82"
             }
         }
@@ -146,7 +166,7 @@ PanelWindow {
             "  " + fallback + "; " +
             "  if command -v veyra >/dev/null 2>&1; then veyra theme sync >/dev/null 2>&1 || true; fi; " +
             "fi"
-        runWriter(script, "Preset: " + presetId)
+        runWriter(script, "Theme: " + presetId)
     }
 
     function applyLayoutPreset(presetId) {
@@ -161,7 +181,7 @@ PanelWindow {
             "  " + cfgFallback + " && " + themeFallback + "; " +
             "  if command -v veyra >/dev/null 2>&1; then veyra theme sync >/dev/null 2>&1 || true; fi; " +
             "fi"
-        runWriter(script, "Layout: " + presetId)
+        runWriter(script, "Density: " + presetId)
     }
 
     function setThemeValue(dottedKey, value, patchObj, label) {
@@ -204,21 +224,26 @@ PanelWindow {
     }
 
     function stepBarHeight(delta) {
-        const next = Math.max(26, Math.min(48, Config.barHeight + delta))
+        const next = Math.max(24, Math.min(44, Config.barHeight + delta))
         if (next === Config.barHeight) return
-        setConfigValue("bar.height", next, { bar: { height: next } }, "Bar height: " + next + "px")
+        setConfigValue("bar.height", next, { bar: { height: next } }, "Bar: " + next + "px")
     }
 
     function stepCornerRadius(delta) {
-        const nextMd = Math.max(0, Math.min(12, Theme.radiusMd + delta))
-        if (nextMd === Theme.radiusMd) return
-        const nextSm = Math.max(0, nextMd - 2)
-        const nextLg = nextMd === 0 ? 0 : nextMd + 2
-        const patch = { metrics: { radiusSm: nextSm, radiusMd: nextMd, radiusLg: nextLg } }
-        const cli = "veyra theme set metrics.radiusSm " + nextSm + " >/dev/null 2>&1 && " +
-            "veyra theme set metrics.radiusMd " + nextMd + " >/dev/null 2>&1 && " +
-            "veyra theme set metrics.radiusLg " + nextLg + " >/dev/null 2>&1"
-        setThemePatch(patch, cli, "Radius: " + nextMd + "px")
+        const nextCtrl = Math.max(0, Math.min(12, Theme.radiusControl + delta))
+        if (nextCtrl === Theme.radiusControl) return
+        const nextInner = Math.max(0, nextCtrl - 2)
+        const nextOuter = nextCtrl === 0 ? 0 : nextCtrl + 2
+        const patch = {
+            metrics: {
+                radius: nextOuter, radiusControl: nextCtrl, radiusInner: nextInner,
+                radiusLg: nextOuter, radiusMd: nextCtrl, radiusSm: nextInner
+            }
+        }
+        const cli = "veyra theme set metrics.radiusInner " + nextInner + " >/dev/null 2>&1 && " +
+            "veyra theme set metrics.radiusControl " + nextCtrl + " >/dev/null 2>&1 && " +
+            "veyra theme set metrics.radius " + nextOuter + " >/dev/null 2>&1"
+        setThemePatch(patch, cli, "Radius: " + nextOuter + "px")
     }
 
     function stepGaps(delta) {
@@ -228,23 +253,21 @@ PanelWindow {
     }
 
     function stepFontSize(delta) {
-        const nextMd = Math.max(11, Math.min(16, Theme.sizeMd + delta))
-        if (nextMd === Theme.sizeMd) return
+        const nextMd = Math.max(11, Math.min(16, Theme.fontSize + delta))
+        if (nextMd === Theme.fontSize) return
         const patch = {
             typography: {
+                fontSize: nextMd,
                 sizeXs: Math.max(9, nextMd - 2),
                 sizeSm: Math.max(10, nextMd - 1),
                 sizeMd: nextMd,
-                sizeLg: nextMd + 3,
+                sizeLg: nextMd + 2,
                 sizeXl: nextMd + 9
             }
         }
-        const cli = "veyra theme set typography.sizeXs " + patch.typography.sizeXs + " >/dev/null 2>&1 && " +
-            "veyra theme set typography.sizeSm " + patch.typography.sizeSm + " >/dev/null 2>&1 && " +
-            "veyra theme set typography.sizeMd " + patch.typography.sizeMd + " >/dev/null 2>&1 && " +
-            "veyra theme set typography.sizeLg " + patch.typography.sizeLg + " >/dev/null 2>&1 && " +
-            "veyra theme set typography.sizeXl " + patch.typography.sizeXl + " >/dev/null 2>&1"
-        setThemePatch(patch, cli, "Font size: " + nextMd + "px")
+        const cli = "veyra theme set typography.fontSize " + nextMd + " >/dev/null 2>&1 && " +
+            "veyra theme set typography.sizeMd " + nextMd + " >/dev/null 2>&1"
+        setThemePatch(patch, cli, "Font: " + nextMd + "px")
     }
 
     function resetDefaults() {
@@ -262,7 +285,7 @@ PanelWindow {
         onExited: function(code, status) {
             Theme.reload()
             Config.reload()
-            panel.showStatus(code === 0 ? okMessage : "Failed to save settings")
+            panel.showStatus(code === 0 ? okMessage : "Failed to save")
         }
     }
 
@@ -280,12 +303,12 @@ PanelWindow {
         right: true
     }
     margins {
-        top: Config.barPosition !== "bottom" ? (Config.barHeight + Config.barMargin * 2) : 0
-        bottom: Config.barPosition === "bottom" ? (Config.barHeight + Config.barMargin * 2) : 0
-        right: Config.barMargin
+        top: Config.barPosition !== "bottom" ? (Config.barHeight + 8) : 0
+        bottom: Config.barPosition === "bottom" ? (Config.barHeight + 8) : 0
+        right: 8
     }
-    implicitWidth: 340
-    implicitHeight: body.implicitHeight + Theme.paddingLg * 2
+    implicitWidth: 288
+    implicitHeight: body.implicitHeight + Theme.panelPadding * 2
     color: "transparent"
     WlrLayerShell.keyboardFocus: open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
@@ -296,42 +319,45 @@ PanelWindow {
 
         Rectangle {
             anchors.fill: parent
-            radius: Theme.radiusLg
+            radius: Theme.radius
             color: Theme.surface
-            border.color: Theme.borderFocus
+            border.color: Theme.border
             border.width: Theme.borderWidth
 
             ColumnLayout {
                 id: body
                 anchors.fill: parent
-                anchors.margins: Theme.paddingLg
-                spacing: Theme.paddingMd
+                anchors.margins: Theme.panelPadding
+                spacing: 6
 
                 RowLayout {
                     Layout.fillWidth: true
+                    Layout.leftMargin: 6
+                    Layout.rightMargin: 2
+                    Layout.topMargin: 2
 
                     Text {
-                        text: "Appearance & Shell"
+                        text: "Settings"
                         color: Theme.fg
-                        font.family: Theme.uiFamily
-                        font.pixelSize: Theme.sizeLg
-                        font.weight: Font.DemiBold
+                        font.family: Theme.fontSans
+                        font.pixelSize: Theme.fontSize
+                        font.weight: Font.Medium
                     }
 
                     Item { Layout.fillWidth: true }
 
                     Rectangle {
-                        width: 24
-                        height: 24
-                        radius: Theme.radiusSm
-                        color: closeArea.containsMouse ? Theme.surfaceHover : "transparent"
+                        width: 22
+                        height: 22
+                        radius: Theme.radiusInner
+                        color: closeArea.containsMouse ? Theme.surfaceAlt : "transparent"
 
                         Text {
                             anchors.centerIn: parent
                             text: "×"
-                            color: Theme.fgMuted
-                            font.family: Theme.uiFamily
-                            font.pixelSize: Theme.sizeMd
+                            color: closeArea.containsMouse ? Theme.fg : Theme.fgMuted
+                            font.family: Theme.fontSans
+                            font.pixelSize: Theme.fontSize
                         }
 
                         MouseArea {
@@ -346,55 +372,59 @@ PanelWindow {
 
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 6
+                    spacing: 4
 
                     Text {
-                        text: "Theme Preset"
+                        Layout.leftMargin: 6
+                        text: "Theme"
                         color: Theme.fgMuted
-                        font.family: Theme.uiFamily
+                        font.family: Theme.fontSans
                         font.pixelSize: Theme.sizeXs
-                        font.weight: Font.Medium
                     }
 
-                    GridLayout {
+                    Rectangle {
                         Layout.fillWidth: true
-                        columns: 2
-                        columnSpacing: 6
-                        rowSpacing: 6
+                        height: 28
+                        radius: Theme.radiusControl
+                        color: Theme.canvas
 
-                        Repeater {
-                            model: panel.presets
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            spacing: 2
 
-                            Rectangle {
-                                required property var modelData
-                                readonly property bool isActive: Theme.name === ("veyra-" + modelData.id) || Theme.name === modelData.id
+                            Repeater {
+                                model: panel.presets
 
-                                Layout.fillWidth: true
-                                height: 30
-                                radius: Theme.radiusSm
-                                color: isActive
-                                    ? Theme.accent
-                                    : (presetArea.containsMouse ? Theme.surfaceHover : Theme.surfaceElevated)
-                                border.color: isActive ? Theme.accent : Theme.border
-                                border.width: Theme.borderWidth
+                                Rectangle {
+                                    required property var modelData
+                                    readonly property bool isActive: Theme.name === ("veyra-" + modelData.id) || Theme.name === modelData.id
 
-                                Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    radius: Theme.radiusInner
+                                    color: isActive
+                                        ? Theme.surfaceAlt
+                                        : (presetArea.containsMouse ? Theme.surface : "transparent")
 
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: modelData.label
-                                    color: isActive ? Theme.accentFg : Theme.fg
-                                    font.family: Theme.uiFamily
-                                    font.pixelSize: Theme.sizeSm
-                                    font.weight: isActive ? Font.DemiBold : Font.Normal
-                                }
+                                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
-                                MouseArea {
-                                    id: presetArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: panel.applyPreset(modelData.id)
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.label
+                                        color: isActive ? Theme.fg : Theme.fgMuted
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.sizeXs
+                                        font.weight: isActive ? Font.Medium : Font.Normal
+                                    }
+
+                                    MouseArea {
+                                        id: presetArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: panel.applyPreset(modelData.id)
+                                    }
                                 }
                             }
                         }
@@ -403,56 +433,123 @@ PanelWindow {
 
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 6
+                    spacing: 4
 
                     Text {
-                        text: "Layout Density"
+                        Layout.leftMargin: 6
+                        text: "Density"
                         color: Theme.fgMuted
-                        font.family: Theme.uiFamily
+                        font.family: Theme.fontSans
                         font.pixelSize: Theme.sizeXs
-                        font.weight: Font.Medium
                     }
 
-                    RowLayout {
+                    Rectangle {
                         Layout.fillWidth: true
-                        spacing: 6
+                        height: 28
+                        radius: Theme.radiusControl
+                        color: Theme.canvas
 
-                        Repeater {
-                            model: panel.layoutPresets
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            spacing: 2
 
-                            Rectangle {
-                                required property var modelData
-                                readonly property bool isActive: Config.barHeight === modelData.barHeight
-                                    && Theme.gap === modelData.gap
-                                    && Theme.radiusMd === modelData.radiusMd
-                                    && Theme.sizeMd === modelData.sizeMd
+                            Repeater {
+                                model: panel.layoutPresets
 
-                                Layout.fillWidth: true
-                                height: 30
-                                radius: Theme.radiusSm
-                                color: isActive
-                                    ? Theme.accent
-                                    : (densityArea.containsMouse ? Theme.surfaceHover : Theme.surfaceElevated)
-                                border.color: isActive ? Theme.accent : Theme.border
-                                border.width: Theme.borderWidth
+                                Rectangle {
+                                    required property var modelData
+                                    readonly property bool isActive: Config.barHeight === modelData.barHeight
+                                        && Theme.gap === modelData.gap
+                                        && Theme.radiusControl === modelData.radiusControl
+                                        && Theme.fontSize === modelData.fontSize
 
-                                Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    radius: Theme.radiusInner
+                                    color: isActive
+                                        ? Theme.surfaceAlt
+                                        : (densityArea.containsMouse ? Theme.surface : "transparent")
 
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: modelData.label
-                                    color: isActive ? Theme.accentFg : Theme.fg
-                                    font.family: Theme.uiFamily
-                                    font.pixelSize: Theme.sizeSm
-                                    font.weight: isActive ? Font.DemiBold : Font.Normal
+                                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.label
+                                        color: isActive ? Theme.fg : Theme.fgMuted
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.sizeXs
+                                        font.weight: isActive ? Font.Medium : Font.Normal
+                                    }
+
+                                    MouseArea {
+                                        id: densityArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: panel.applyLayoutPreset(modelData.id)
+                                    }
                                 }
+                            }
+                        }
+                    }
+                }
 
-                                MouseArea {
-                                    id: densityArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: panel.applyLayoutPreset(modelData.id)
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+
+                    Text {
+                        Layout.leftMargin: 6
+                        text: "Bar Position"
+                        color: Theme.fgMuted
+                        font.family: Theme.fontSans
+                        font.pixelSize: Theme.sizeXs
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 28
+                        radius: Theme.radiusControl
+                        color: Theme.canvas
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            spacing: 2
+
+                            Repeater {
+                                model: ["top", "bottom"]
+
+                                Rectangle {
+                                    required property string modelData
+                                    readonly property bool isActive: Config.barPosition === modelData
+
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    radius: Theme.radiusInner
+                                    color: isActive
+                                        ? Theme.surfaceAlt
+                                        : (posArea.containsMouse ? Theme.surface : "transparent")
+
+                                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData === "top" ? "Top" : "Bottom"
+                                        color: isActive ? Theme.fg : Theme.fgMuted
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.sizeXs
+                                        font.weight: isActive ? Font.Medium : Font.Normal
+                                    }
+
+                                    MouseArea {
+                                        id: posArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: panel.setBarPosition(modelData)
+                                    }
                                 }
                             }
                         }
@@ -462,58 +559,7 @@ PanelWindow {
                 Rectangle {
                     Layout.fillWidth: true
                     height: 1
-                    color: Theme.border
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.gap
-
-                    Text {
-                        text: "Bar position"
-                        color: Theme.fg
-                        font.family: Theme.uiFamily
-                        font.pixelSize: Theme.sizeSm
-                    }
-
-                    Item { Layout.fillWidth: true }
-
-                    Repeater {
-                        model: ["top", "bottom"]
-
-                        Rectangle {
-                            required property string modelData
-                            readonly property bool isActive: Config.barPosition === modelData
-
-                            implicitWidth: 62
-                            height: 26
-                            radius: Theme.radiusSm
-                            color: isActive
-                                ? Theme.accent
-                                : (posArea.containsMouse ? Theme.surfaceHover : Theme.surfaceElevated)
-                            border.color: isActive ? Theme.accent : Theme.border
-                            border.width: Theme.borderWidth
-
-                            Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: modelData === "top" ? "Top" : "Bottom"
-                                color: isActive ? Theme.accentFg : Theme.fg
-                                font.family: Theme.uiFamily
-                                font.pixelSize: Theme.sizeXs
-                                font.weight: isActive ? Font.DemiBold : Font.Normal
-                            }
-
-                            MouseArea {
-                                id: posArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: panel.setBarPosition(modelData)
-                            }
-                        }
-                    }
+                    color: Theme.hairline
                 }
 
                 component StepperRow: RowLayout {
@@ -523,30 +569,31 @@ PanelWindow {
                     signal increment()
 
                     Layout.fillWidth: true
-                    spacing: 6
+                    Layout.leftMargin: 6
+                    Layout.rightMargin: 2
+                    height: Theme.rowHeight
+                    spacing: 4
 
                     Text {
                         text: labelText
                         color: Theme.fg
-                        font.family: Theme.uiFamily
+                        font.family: Theme.fontSans
                         font.pixelSize: Theme.sizeSm
                     }
 
                     Item { Layout.fillWidth: true }
 
                     Rectangle {
-                        width: 26
-                        height: 26
-                        radius: Theme.radiusSm
-                        color: minusArea.containsMouse ? Theme.surfaceHover : Theme.surfaceElevated
-                        border.color: Theme.border
-                        border.width: Theme.borderWidth
+                        width: 22
+                        height: 22
+                        radius: Theme.radiusInner
+                        color: minusArea.containsMouse ? Theme.surfaceAlt : Theme.canvas
 
                         Text {
                             anchors.centerIn: parent
                             text: "-"
                             color: Theme.fg
-                            font.family: Theme.monoFamily
+                            font.family: Theme.fontMono
                             font.pixelSize: Theme.sizeSm
                         }
 
@@ -560,27 +607,25 @@ PanelWindow {
                     }
 
                     Text {
-                        Layout.preferredWidth: 44
+                        Layout.preferredWidth: 38
                         horizontalAlignment: Text.AlignHCenter
                         text: valueText
                         color: Theme.fgMuted
-                        font.family: Theme.monoFamily
+                        font.family: Theme.fontMono
                         font.pixelSize: Theme.sizeXs
                     }
 
                     Rectangle {
-                        width: 26
-                        height: 26
-                        radius: Theme.radiusSm
-                        color: plusArea.containsMouse ? Theme.surfaceHover : Theme.surfaceElevated
-                        border.color: Theme.border
-                        border.width: Theme.borderWidth
+                        width: 22
+                        height: 22
+                        radius: Theme.radiusInner
+                        color: plusArea.containsMouse ? Theme.surfaceAlt : Theme.canvas
 
                         Text {
                             anchors.centerIn: parent
                             text: "+"
                             color: Theme.fg
-                            font.family: Theme.monoFamily
+                            font.family: Theme.fontMono
                             font.pixelSize: Theme.sizeSm
                         }
 
@@ -602,8 +647,8 @@ PanelWindow {
                 }
 
                 StepperRow {
-                    labelText: "Corner radius"
-                    valueText: Theme.radiusMd + "px"
+                    labelText: "Radius"
+                    valueText: Theme.radius + "px"
                     onDecrement: panel.stepCornerRadius(-2)
                     onIncrement: panel.stepCornerRadius(2)
                 }
@@ -617,7 +662,7 @@ PanelWindow {
 
                 StepperRow {
                     labelText: "Font size"
-                    valueText: Theme.sizeMd + "px"
+                    valueText: Theme.fontSize + "px"
                     onDecrement: panel.stepFontSize(-1)
                     onIncrement: panel.stepFontSize(1)
                 }
@@ -625,26 +670,26 @@ PanelWindow {
                 Rectangle {
                     Layout.fillWidth: true
                     height: 1
-                    color: Theme.border
+                    color: Theme.hairline
                 }
 
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 6
+                    spacing: Theme.panelPadding
 
                     Rectangle {
                         Layout.fillWidth: true
-                        height: 30
-                        radius: Theme.radiusSm
-                        color: editThemeArea.containsMouse ? Theme.surfaceHover : Theme.surfaceElevated
-                        border.color: Theme.border
-                        border.width: Theme.borderWidth
+                        height: Theme.rowHeight
+                        radius: Theme.radiusControl
+                        color: editThemeArea.containsMouse ? Theme.surfaceAlt : Theme.canvas
+
+                        Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
                         Text {
                             anchors.centerIn: parent
                             text: "theme.json"
-                            color: Theme.fgMuted
-                            font.family: Theme.monoFamily
+                            color: editThemeArea.containsMouse ? Theme.fg : Theme.fgMuted
+                            font.family: Theme.fontMono
                             font.pixelSize: Theme.sizeXs
                         }
 
@@ -654,7 +699,7 @@ PanelWindow {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                Quickshell.execDetached([Config.terminal, "-e", "micro", Theme.userPath])
+                                Quickshell.execDetached(["ghostty", "-e", "micro", Theme.userPath])
                                 panel.open = false
                             }
                         }
@@ -662,17 +707,17 @@ PanelWindow {
 
                     Rectangle {
                         Layout.fillWidth: true
-                        height: 30
-                        radius: Theme.radiusSm
-                        color: editCfgArea.containsMouse ? Theme.surfaceHover : Theme.surfaceElevated
-                        border.color: Theme.border
-                        border.width: Theme.borderWidth
+                        height: Theme.rowHeight
+                        radius: Theme.radiusControl
+                        color: editCfgArea.containsMouse ? Theme.surfaceAlt : Theme.canvas
+
+                        Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
                         Text {
                             anchors.centerIn: parent
                             text: "config.json"
-                            color: Theme.fgMuted
-                            font.family: Theme.monoFamily
+                            color: editCfgArea.containsMouse ? Theme.fg : Theme.fgMuted
+                            font.family: Theme.fontMono
                             font.pixelSize: Theme.sizeXs
                         }
 
@@ -682,7 +727,7 @@ PanelWindow {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                Quickshell.execDetached([Config.terminal, "-e", "micro", Config.userPath])
+                                Quickshell.execDetached(["ghostty", "-e", "micro", Config.userPath])
                                 panel.open = false
                             }
                         }
@@ -691,21 +736,18 @@ PanelWindow {
 
                 Rectangle {
                     Layout.fillWidth: true
-                    height: 32
-                    radius: Theme.radiusSm
-                    color: resetArea.containsMouse ? Theme.surfaceHover : Theme.surfaceElevated
-                    border.color: resetArea.containsMouse ? Theme.danger : Theme.border
-                    border.width: Theme.borderWidth
+                    height: Theme.rowHeight
+                    radius: Theme.radiusControl
+                    color: resetArea.containsMouse ? Theme.surfaceAlt : "transparent"
 
-                    Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
                     Text {
                         anchors.centerIn: parent
-                        text: "Reset to defaults"
-                        color: resetArea.containsMouse ? Theme.danger : Theme.fgMuted
-                        font.family: Theme.uiFamily
+                        text: "Reset defaults"
+                        color: resetArea.containsMouse ? Theme.fg : Theme.fgMuted
+                        font.family: Theme.fontSans
                         font.pixelSize: Theme.sizeSm
-                        font.weight: Font.Medium
                     }
 
                     MouseArea {
@@ -719,9 +761,11 @@ PanelWindow {
 
                 Text {
                     visible: panel.statusText.length > 0
+                    Layout.leftMargin: 6
+                    Layout.bottomMargin: 2
                     text: panel.statusText
                     color: Theme.fgMuted
-                    font.family: Theme.monoFamily
+                    font.family: Theme.fontMono
                     font.pixelSize: Theme.sizeXs
                 }
             }

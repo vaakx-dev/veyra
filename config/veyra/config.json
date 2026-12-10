@@ -9,10 +9,12 @@
   "bar": {
     "enabled": true,
     "position": "top",
-    "height": 34,
+    "height": 30,
     "margin": 8,
+    "minimal": true,
+    "showWindowTitle": false,
     "modules": {
-      "left": ["spaces", "workspaces", "activeWindow"],
+      "left": ["spaces", "workspaces"],
       "center": ["clock"],
       "right": ["audio", "network", "power", "battery", "settings"]
     }
@@ -21,7 +23,7 @@
     "width": 560,
     "maxResults": 8,
     "showDescriptions": true,
-    "terminal": "foot"
+    "terminal": "ghostty"
   },
   "notifications": {
     "position": "top-right",
@@ -39,7 +41,8 @@
     "shortcut": "Mod+Tab"
   },
   "greeter": {
-    "session": "niri-session",
+    "session": "niri",
+    "fallbackSession": "ghostty",
     "showClock": true,
     "showPowerActions": true,
     "showHostname": true

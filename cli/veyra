@@ -24,18 +24,18 @@ PACKAGES_PATH = REPO_ROOT / "base" / "packages.txt"
 
 DESKTOP_DEPLOY_FILES: tuple[tuple[str, str], ...] = (
     ("desktop/niri/config.kdl", "niri/config.kdl"),
-    ("desktop/foot/foot.ini", "foot/foot.ini"),
+    ("desktop/ghostty/config", "ghostty/config"),
     ("desktop/fish/config.fish", "fish/config.fish"),
     ("desktop/micro/settings.json", "micro/settings.json"),
 )
 
-USER_OVERRIDE_STUBS: tuple[str, ...] = ("niri.kdl", "foot.ini", "fish.fish")
-GENERATED_THEME_FILES: tuple[str, ...] = ("foot-theme.ini", "niri-theme.kdl", "fish-theme.fish")
+USER_OVERRIDE_STUBS: tuple[str, ...] = ("niri.kdl", "ghostty.conf", "fish.fish")
+GENERATED_THEME_FILES: tuple[str, ...] = ("ghostty-theme", "niri-theme.kdl", "fish-theme.fish")
 DOCTOR_BINARIES: tuple[str, ...] = (
     "niri",
     "qs",
     "quickshell",
-    "foot",
+    "ghostty",
     "fish",
     "micro",
     "snapper",
@@ -51,17 +51,26 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
         "name": "veyra-monochrome-dark",
         "mode": "dark",
         "colors": {
-            "bg": "#0e0f11",
-            "surface": "#15171a",
-            "surfaceElevated": "#1c1f24",
-            "surfaceHover": "#24282e",
-            "border": "#2a2f36",
-            "borderFocus": "#5a6270",
-            "fg": "#eceef2",
-            "fgMuted": "#9aa2ae",
-            "fgSubtle": "#666e7a",
-            "accent": "#e4e7ec",
-            "accentFg": "#0e0f11",
+            "bg": "#141414",
+            "frame": "#141414",
+            "canvas": "#1a1a1a",
+            "surface": "#1f1f1f",
+            "surfaceAlt": "#2a2a2a",
+            "raised": "#2a2a2a",
+            "surfaceElevated": "#2a2a2a",
+            "surfaceHover": "#2e2e2e",
+            "border": "#2c2c2c",
+            "borderAlpha": "#f2f2f21a",
+            "borderFocus": "#525252",
+            "fg": "#f2f2f2",
+            "text": "#f2f2f2",
+            "fgMuted": "#969696",
+            "muted": "#969696",
+            "fgSubtle": "#6e6e6e",
+            "accent": "#f2f2f2",
+            "accentFg": "#141414",
+            "onAccent": "#141414",
+            "onText": "#141414",
             "danger": "#d96b6b",
             "warning": "#d6a45b",
             "success": "#6ec28b",
@@ -71,17 +80,26 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
         "name": "veyra-monochrome-light",
         "mode": "light",
         "colors": {
-            "bg": "#f5f6f8",
+            "bg": "#eeeeee",
+            "frame": "#eeeeee",
+            "canvas": "#f7f7f7",
             "surface": "#ffffff",
-            "surfaceElevated": "#ebedf0",
-            "surfaceHover": "#e1e4e8",
-            "border": "#d0d5dd",
-            "borderFocus": "#667085",
-            "fg": "#111318",
-            "fgMuted": "#475467",
-            "fgSubtle": "#7a8599",
-            "accent": "#181b20",
-            "accentFg": "#f5f6f8",
+            "surfaceAlt": "#eaeaea",
+            "raised": "#eaeaea",
+            "surfaceElevated": "#eaeaea",
+            "surfaceHover": "#e0e0e0",
+            "border": "#d6d6d6",
+            "borderAlpha": "#1414141a",
+            "borderFocus": "#787878",
+            "fg": "#141414",
+            "text": "#141414",
+            "fgMuted": "#666666",
+            "muted": "#666666",
+            "fgSubtle": "#8c8c8c",
+            "accent": "#141414",
+            "accentFg": "#ffffff",
+            "onAccent": "#ffffff",
+            "onText": "#ffffff",
             "danger": "#c44545",
             "warning": "#b57d2a",
             "success": "#2e8b57",
@@ -92,16 +110,25 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
         "mode": "dark",
         "colors": {
             "bg": "#0f141b",
+            "frame": "#0f141b",
+            "canvas": "#131922",
             "surface": "#161d26",
+            "surfaceAlt": "#1e2733",
+            "raised": "#1e2733",
             "surfaceElevated": "#1e2733",
             "surfaceHover": "#263241",
             "border": "#2f3d4f",
+            "borderAlpha": "#e6edf51a",
             "borderFocus": "#6882a1",
             "fg": "#e6edf5",
+            "text": "#e6edf5",
             "fgMuted": "#94a6bc",
+            "muted": "#94a6bc",
             "fgSubtle": "#64768c",
             "accent": "#c8d6e6",
             "accentFg": "#0f141b",
+            "onAccent": "#0f141b",
+            "onText": "#0f141b",
             "danger": "#e07070",
             "warning": "#ddb065",
             "success": "#6dc59a",
@@ -112,16 +139,25 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
         "mode": "dark",
         "colors": {
             "bg": "#12100e",
+            "frame": "#12100e",
+            "canvas": "#161411",
             "surface": "#1a1714",
+            "surfaceAlt": "#221f1b",
+            "raised": "#221f1b",
             "surfaceElevated": "#221f1b",
             "surfaceHover": "#2b2722",
             "border": "#36312b",
+            "borderAlpha": "#f0ece61a",
             "borderFocus": "#72685d",
             "fg": "#f0ece6",
+            "text": "#f0ece6",
             "fgMuted": "#a89f94",
+            "muted": "#a89f94",
             "fgSubtle": "#746b61",
             "accent": "#e5ded4",
             "accentFg": "#12100e",
+            "onAccent": "#12100e",
+            "onText": "#12100e",
             "danger": "#d96b6b",
             "warning": "#d8a657",
             "success": "#7db889",
@@ -140,7 +176,12 @@ CONFIG_PRESETS: dict[str, dict[str, Any]] = {
         },
         "theme": {
             "metrics": {
+                "radius": 6,
+                "radiusControl": 4,
+                "radiusInner": 2,
                 "gap": 4,
+                "padding": 4,
+                "rowHeight": 26,
                 "radiusSm": 2,
                 "radiusMd": 4,
                 "radiusLg": 6,
@@ -161,13 +202,18 @@ CONFIG_PRESETS: dict[str, dict[str, Any]] = {
         "description": "Default Veyra spacing, radii, and typography",
         "config": {
             "bar": {
-                "height": 34,
+                "height": 30,
                 "margin": 8,
             },
         },
         "theme": {
             "metrics": {
+                "radius": 8,
+                "radiusControl": 6,
+                "radiusInner": 4,
                 "gap": 8,
+                "padding": 4,
+                "rowHeight": 28,
                 "radiusSm": 4,
                 "radiusMd": 6,
                 "radiusLg": 8,
@@ -194,7 +240,12 @@ CONFIG_PRESETS: dict[str, dict[str, Any]] = {
         },
         "theme": {
             "metrics": {
+                "radius": 10,
+                "radiusControl": 8,
+                "radiusInner": 6,
                 "gap": 12,
+                "padding": 6,
+                "rowHeight": 32,
                 "radiusSm": 6,
                 "radiusMd": 8,
                 "radiusLg": 10,
@@ -519,16 +570,16 @@ def strip_hex(color: str) -> str:
     return color.lstrip("#")
 
 
-def render_foot_theme(theme: dict[str, Any]) -> str:
+def render_ghostty_theme(theme: dict[str, Any]) -> str:
     colors = theme["colors"]
     mode = theme.get("mode", "dark")
     bg = strip_hex(colors["bg"])
     fg = strip_hex(colors["fg"])
-    surface_elevated = strip_hex(colors["surfaceElevated"])
+    surface_alt = strip_hex(colors.get("surfaceAlt", colors["surfaceElevated"]))
     border_focus = strip_hex(colors["borderFocus"])
     fg_muted = strip_hex(colors["fgMuted"])
     accent = strip_hex(colors["accent"])
-    accent_fg = strip_hex(colors["accentFg"])
+    on_accent = strip_hex(colors.get("onAccent", colors["accentFg"]))
     danger = strip_hex(colors["danger"])
     warning = strip_hex(colors["warning"])
     success = strip_hex(colors["success"])
@@ -541,27 +592,27 @@ def render_foot_theme(theme: dict[str, Any]) -> str:
         bright4, bright5, bright6 = "96b5d4", "bca8d4", "8bc9c9"
 
     lines = [
-        "[colors]",
-        f"background={bg}",
-        f"foreground={fg}",
-        f"selection-foreground={accent_fg}",
-        f"selection-background={accent}",
-        f"regular0={surface_elevated}",
-        f"regular1={danger}",
-        f"regular2={success}",
-        f"regular3={warning}",
-        f"regular4={regular4}",
-        f"regular5={regular5}",
-        f"regular6={regular6}",
-        f"regular7={fg_muted}",
-        f"bright0={border_focus}",
-        f"bright1={danger}",
-        f"bright2={success}",
-        f"bright3={warning}",
-        f"bright4={bright4}",
-        f"bright5={bright5}",
-        f"bright6={bright6}",
-        f"bright7={fg}",
+        f"background = {bg}",
+        f"foreground = {fg}",
+        f"cursor-color = {fg}",
+        f"selection-background = {accent}",
+        f"selection-foreground = {on_accent}",
+        f"palette = 0={surface_alt}",
+        f"palette = 1={danger}",
+        f"palette = 2={success}",
+        f"palette = 3={warning}",
+        f"palette = 4={regular4}",
+        f"palette = 5={regular5}",
+        f"palette = 6={regular6}",
+        f"palette = 7={fg_muted}",
+        f"palette = 8={border_focus}",
+        f"palette = 9={danger}",
+        f"palette = 10={success}",
+        f"palette = 11={warning}",
+        f"palette = 12={bright4}",
+        f"palette = 13={bright5}",
+        f"palette = 14={bright6}",
+        f"palette = 15={fg}",
     ]
     return "\n".join(lines) + "\n"
 
@@ -630,7 +681,7 @@ def sync_theme_files() -> list[Path]:
     theme = load_resolved("theme.json")
     target_dir = user_config_dir()
     outputs = [
-        (target_dir / "foot-theme.ini", render_foot_theme(theme)),
+        (target_dir / "ghostty-theme", render_ghostty_theme(theme)),
         (target_dir / "niri-theme.kdl", render_niri_theme(theme)),
         (target_dir / "fish-theme.fish", render_fish_theme(theme)),
     ]

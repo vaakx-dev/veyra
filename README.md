@@ -9,7 +9,7 @@ Zero-bloat, keyboard-first Arch Linux distribution built around **Niri** and **Q
 | Base | Arch Linux (minimal package manifest, zero preinstalled user apps) |
 | Compositor | [Niri](https://github.com/YaLTeR/niri) (scrollable horizontal columns + vertical workspaces) |
 | Desktop UI | [Quickshell](https://quickshell.outfoxxed.me/) (bar, launcher, notifications, OSD, lockscreen, settings panel, Agent Space switcher, `greetd` greeter) |
-| Terminal / Shell / Editor | Foot, Fish, Micro |
+| Terminal / Shell / Editor | Ghostty, Fish, Micro |
 | Agent Spaces | Isolated headless Wayland sessions (`cage` / `niri` + `wayvnc` + `wlvnc` / `grim` / `wtype` / `wl-clipboard`) |
 | Storage / Boot | Btrfs (`@`, `@home`, `@var_log`, `@snapshots`) with Snapper + Limine (dual-boot safe) |
 | CI & Releases | GitHub Actions validation (`ci.yml`) + privileged `archlinux:latest` ISO builds with `SHA256SUMS` (`release-iso.yml`) |
@@ -59,7 +59,7 @@ Switch color themes (`monochrome-dark`, `monochrome-light`, `slate`, `warm-mono`
 ./cli/veyra config set bar.position bottom
 ```
 
-`veyra theme sync` generates `~/.config/veyra/{foot-theme.ini,niri-theme.kdl,fish-theme.fish}` while preserving user drop-in override files (`~/.config/veyra/{niri.kdl,foot.ini,fish.fish}`).
+`veyra theme sync` generates `~/.config/veyra/{ghostty-theme,niri-theme.kdl,fish-theme.fish}` while preserving user drop-in override files (`~/.config/veyra/{niri.kdl,ghostty.conf,fish.fish}`).
 
 ### Agent Spaces
 
@@ -68,7 +68,7 @@ Create and control isolated headless Wayland workspaces for AI agents or backgro
 ```sh
 ./cli/veyra space create agent-1 --width 1920 --height 1080 --start
 ./cli/veyra space list
-./cli/veyra space exec agent-1 -- foot
+./cli/veyra space exec agent-1 -- ghostty
 ./cli/veyra space screenshot agent-1 /tmp/agent-1.png
 ./cli/veyra space input agent-1 type "ls -la"
 ./cli/veyra space clipboard agent-1 get
@@ -113,7 +113,7 @@ For legacy BIOS mode, omit the `-drive if=pflash,...` line. The live ISO boots d
 - `base/` — Minimal Arch base package manifest (`packages.txt`).
 - `cli/` — `veyra` CLI (`apps`, `theme`, `config`, `apply`, `lock`, `update`, `space`, `doctor`).
 - `config/veyra/` — Default `theme.json` and `config.json` tokens.
-- `desktop/` — Default configs for Niri, Foot, Fish, and Micro.
+- `desktop/` — Default configs for Niri, Ghostty, Fish, and Micro.
 - `installer/` — Btrfs + Snapper + Limine installer and TUI (`veyra-install`).
 - `iso/` — Custom `archiso` profile, live overlay (`greetd`, `systemd-boot`, `syslinux`), and `build.sh`.
 - `scripts/` — Static validation and comment-free audit (`validate.py`).

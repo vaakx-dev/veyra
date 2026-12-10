@@ -10,9 +10,9 @@ end
 
 function fish_prompt
     set -l last_status $status
-    set -l pwd_color (set -q veyra_prompt_pwd_color; and echo $veyra_prompt_pwd_color; or echo 9aa2ae)
+    set -l pwd_color (set -q veyra_prompt_pwd_color; and echo $veyra_prompt_pwd_color; or echo 969696)
     set -l err_color (set -q veyra_prompt_error_color; and echo $veyra_prompt_error_color; or echo d96b6b)
-    set -l sym_color (set -q veyra_prompt_symbol_color; and echo $veyra_prompt_symbol_color; or echo eceef2)
+    set -l sym_color (set -q veyra_prompt_symbol_color; and echo $veyra_prompt_symbol_color; or echo f2f2f2)
     set_color $pwd_color
     echo -n (prompt_pwd)
     if test $last_status -ne 0

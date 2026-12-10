@@ -30,8 +30,8 @@ layout {
 
     focus-ring {
         width 1
-        active-color "#5a6270"
-        inactive-color "#2a2f36"
+        active-color "#525252"
+        inactive-color "#2c2c2c"
     }
 
     border {
@@ -60,7 +60,7 @@ environment {
 }
 
 binds {
-    Mod+Return { spawn "foot"; }
+    Mod+Return { spawn "ghostty"; }
     Mod+Space { spawn "qs" "ipc" "call" "launcher" "toggle"; }
     Mod+Tab { spawn "qs" "ipc" "call" "spaces" "toggle"; }
     Mod+Comma { spawn "qs" "ipc" "call" "settings" "toggle"; }

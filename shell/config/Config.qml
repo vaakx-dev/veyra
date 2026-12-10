@@ -25,16 +25,16 @@ Singleton {
 
     readonly property bool barEnabled: nested("bar", "enabled", true)
     readonly property string barPosition: nested("bar", "position", "top")
-    readonly property int barHeight: nested("bar", "height", 34)
-    readonly property int barMargin: nested("bar", "margin", 8)
+    readonly property int barHeight: nested("bar", "height", 30)
+    readonly property int barMargin: nested("bar", "margin", 0)
 
     readonly property int launcherWidth: nested("launcher", "width", 560)
     readonly property int launcherMaxResults: nested("launcher", "maxResults", 8)
     readonly property bool launcherShowDescriptions: nested("launcher", "showDescriptions", true)
-    readonly property string terminal: nested("launcher", "terminal", "foot")
+    readonly property string terminal: nested("launcher", "terminal", "ghostty")
 
     readonly property string notificationPosition: nested("notifications", "position", "top-right")
-    readonly property int notificationWidth: nested("notifications", "width", 340)
+    readonly property int notificationWidth: nested("notifications", "width", 320)
     readonly property int notificationTimeoutMs: nested("notifications", "timeoutMs", 4500)
     readonly property int notificationMaxVisible: nested("notifications", "maxVisible", 4)
     readonly property string osdPosition: nested("osd", "position", "bottom")

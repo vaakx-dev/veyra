@@ -34,7 +34,7 @@ quickshell
 qt6-base
 qt6-declarative
 qt6-wayland
-foot
+ghostty
 fish
 micro
 wl-clipboard

@@ -16,18 +16,15 @@ PanelWindow {
     property string activeSpace: Config.defaultSpace
     property int runningSpaceCount: 0
     property string clockTime: Qt.formatTime(new Date(), "HH:mm")
-    property string clockDate: Qt.formatDate(new Date(), "ddd d MMM")
 
     property var workspaces: []
-    property var windowsMap: ({})
-    property int focusedWindowId: -1
-    property string focusedWindowTitle: ""
 
-    property string volumeText: "--"
+    property int volumeLevel: -1
     property bool volumeMuted: false
-    property string networkText: ""
+    property bool networkOnline: false
+    property bool networkKnown: false
     property bool hasBattery: false
-    property string batteryText: ""
+    property int batteryPercent: 0
     property bool batteryCharging: false
 
     function sortWorkspaces(list) {
@@ -39,39 +36,6 @@ PanelWindow {
             return (a.idx || 0) - (b.idx || 0)
         })
         return copy
-    }
-
-    function updateFocusedTitle() {
-        if (focusedWindowId >= 0 && windowsMap[focusedWindowId]) {
-            const win = windowsMap[focusedWindowId]
-            focusedWindowTitle = win.title || win.app_id || ""
-            return
-        }
-        const keys = Object.keys(windowsMap)
-        for (let i = 0; i < keys.length; i++) {
-            const w = windowsMap[keys[i]]
-            if (w && w.is_focused) {
-                focusedWindowId = w.id
-                focusedWindowTitle = w.title || w.app_id || ""
-                return
-            }
-        }
-        focusedWindowTitle = ""
-    }
-
-    function applyWindowsList(list) {
-        const nextMap = {}
-        let nextFocused = -1
-        for (let i = 0; i < (list || []).length; i++) {
-            const w = list[i]
-            if (w && w.id !== undefined) {
-                nextMap[w.id] = w
-                if (w.is_focused) nextFocused = w.id
-            }
-        }
-        windowsMap = nextMap
-        focusedWindowId = nextFocused
-        updateFocusedTitle()
     }
 
     function handleNiriEvent(line) {
@@ -95,57 +59,12 @@ PanelWindow {
                 if (ws.id === actId) {
                     ws.is_active = true
                     ws.is_focused = actFocused
-                } else {
-                    if (actFocused) ws.is_focused = false
+                } else if (actFocused) {
+                    ws.is_focused = false
                 }
                 next.push(ws)
             }
             workspaces = next
-        } else if (ev.WorkspaceActiveWindowChanged) {
-            const wsId = ev.WorkspaceActiveWindowChanged.workspace_id
-            const winId = ev.WorkspaceActiveWindowChanged.active_window_id
-            const next = []
-            for (let i = 0; i < workspaces.length; i++) {
-                const ws = Object.assign({}, workspaces[i])
-                if (ws.id === wsId) {
-                    ws.active_window_id = winId
-                }
-                next.push(ws)
-            }
-            workspaces = next
-        } else if (ev.WindowsChanged && ev.WindowsChanged.windows) {
-            applyWindowsList(ev.WindowsChanged.windows)
-        } else if (ev.WindowOpenedOrChanged && ev.WindowOpenedOrChanged.window) {
-            const win = ev.WindowOpenedOrChanged.window
-            const nextMap = Object.assign({}, windowsMap)
-            nextMap[win.id] = win
-            windowsMap = nextMap
-            if (win.is_focused) {
-                focusedWindowId = win.id
-            }
-            updateFocusedTitle()
-        } else if (ev.WindowClosed && ev.WindowClosed.id !== undefined) {
-            const nextMap = Object.assign({}, windowsMap)
-            delete nextMap[ev.WindowClosed.id]
-            windowsMap = nextMap
-            if (focusedWindowId === ev.WindowClosed.id) {
-                focusedWindowId = -1
-            }
-            updateFocusedTitle()
-        } else if (ev.WindowFocusChanged) {
-            const nextId = (ev.WindowFocusChanged.id !== null && ev.WindowFocusChanged.id !== undefined)
-                ? ev.WindowFocusChanged.id
-                : -1
-            const nextMap = Object.assign({}, windowsMap)
-            const keys = Object.keys(nextMap)
-            for (let i = 0; i < keys.length; i++) {
-                const w = Object.assign({}, nextMap[keys[i]])
-                w.is_focused = (w.id === nextId)
-                nextMap[keys[i]] = w
-            }
-            windowsMap = nextMap
-            focusedWindowId = nextId
-            updateFocusedTitle()
         }
     }
 
@@ -168,16 +87,15 @@ PanelWindow {
 
     implicitHeight: Config.barHeight
     margins {
-        top: Config.barPosition !== "bottom" ? Config.barMargin : 0
-        bottom: Config.barPosition === "bottom" ? Config.barMargin : 0
-        left: Config.barMargin
-        right: Config.barMargin
+        top: 0
+        bottom: 0
+        left: 0
+        right: 0
     }
     color: "transparent"
 
     Component.onCompleted: {
         workspacesProc.running = true
-        windowsProc.running = true
         niriStream.running = true
         statusProc.running = true
         spacesProc.running = true
@@ -188,9 +106,7 @@ PanelWindow {
         running: true
         repeat: true
         onTriggered: {
-            const now = new Date()
-            bar.clockTime = Qt.formatTime(now, "HH:mm")
-            bar.clockDate = Qt.formatDate(now, "ddd d MMM")
+            bar.clockTime = Qt.formatTime(new Date(), "HH:mm")
         }
     }
 
@@ -203,21 +119,6 @@ PanelWindow {
                     const parsed = JSON.parse(text)
                     if (Array.isArray(parsed)) {
                         bar.workspaces = bar.sortWorkspaces(parsed)
-                    }
-                } catch (e) {}
-            }
-        }
-    }
-
-    Process {
-        id: windowsProc
-        command: ["niri", "msg", "-j", "windows"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                try {
-                    const parsed = JSON.parse(text)
-                    if (Array.isArray(parsed)) {
-                        bar.applyWindowsList(parsed)
                     }
                 } catch (e) {}
             }
@@ -244,7 +145,6 @@ PanelWindow {
         onTriggered: {
             if (!niriStream.running) {
                 workspacesProc.running = true
-                windowsProc.running = true
                 niriStream.running = true
             }
         }
@@ -291,11 +191,11 @@ PanelWindow {
             "  if [ -n \"$v\" ]; then " +
             "    pct=$(printf '%s' \"$v\" | awk '{printf \"%d\", $2 * 100 + 0.5}'); " +
             "    case \"$v\" in *MUTED*) printf 'VOL:%s:1\\n' \"$pct\" ;; *) printf 'VOL:%s:0\\n' \"$pct\" ;; esac; " +
-            "  else echo 'VOL:--:0'; fi; " +
-            "else echo 'VOL:--:0'; fi; " +
+            "  else echo 'VOL:-1:0'; fi; " +
+            "else echo 'VOL:-1:0'; fi; " +
             "net=''; " +
             "if command -v nmcli >/dev/null 2>&1; then " +
-            "  net=$(nmcli -t -f TYPE,STATE,CONNECTION dev 2>/dev/null | awk -F: '$2==\"connected\"{if($1==\"wifi\") print $3; else print $1; exit}'); " +
+            "  net=$(nmcli -t -f TYPE,STATE,CONNECTION dev 2>/dev/null | awk -F: '$2==\"connected\"{print $1; exit}'); " +
             "fi; " +
             "if [ -z \"$net\" ]; then " +
             "  for f in /sys/class/net/*/operstate; do " +
@@ -319,22 +219,25 @@ PanelWindow {
                 const s = (line || "").trim()
                 if (s.indexOf("VOL:") === 0) {
                     const parts = s.split(":")
+                    const parsed = parseInt(parts[1], 10)
+                    bar.volumeLevel = isNaN(parsed) ? -1 : Math.max(0, Math.min(100, parsed))
                     bar.volumeMuted = parts[2] === "1"
-                    bar.volumeText = (parts[1] === "--" || !parts[1])
-                        ? "--"
-                        : (bar.volumeMuted ? "MUTE" : (parts[1] + "%"))
                 } else if (s.indexOf("NET:") === 0) {
-                    bar.networkText = s.slice(4)
+                    const val = s.slice(4)
+                    bar.networkKnown = val.length > 0
+                    bar.networkOnline = val.length > 0 && val !== "offline"
                 } else if (s.indexOf("BAT:") === 0) {
                     const rest = s.slice(4)
                     if (rest === "NONE") {
                         bar.hasBattery = false
-                        bar.batteryText = ""
+                        bar.batteryPercent = 0
+                        bar.batteryCharging = false
                     } else {
                         const parts = rest.split(":")
+                        const pct = parseInt(parts[0], 10)
                         bar.hasBattery = true
+                        bar.batteryPercent = isNaN(pct) ? 0 : Math.max(0, Math.min(100, pct))
                         bar.batteryCharging = (parts[1] === "Charging")
-                        bar.batteryText = (parts[0] || "0") + "%" + (bar.batteryCharging ? "+" : "")
                     }
                 }
             }
@@ -343,44 +246,102 @@ PanelWindow {
 
     Rectangle {
         anchors.fill: parent
-        radius: Theme.radiusMd
-        color: Theme.surface
-        border.color: Theme.border
-        border.width: Theme.borderWidth
+        color: Theme.bg
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: Config.barPosition === "bottom" ? parent.top : undefined
+            anchors.bottom: Config.barPosition !== "bottom" ? parent.bottom : undefined
+            height: 1
+            color: Theme.hairline
+        }
 
         RowLayout {
-            anchors.fill: parent
-            anchors.leftMargin: Theme.paddingMd
-            anchors.rightMargin: Theme.paddingMd
-            spacing: Theme.gap
+            anchors.left: parent.left
+            anchors.leftMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Theme.itemGap
+
+            Repeater {
+                model: bar.workspaces
+
+                Rectangle {
+                    required property var modelData
+                    readonly property bool isCurrent: !!modelData.is_focused || !!modelData.is_active
+                    readonly property string wsLabel: String(modelData.idx)
+
+                    width: 20
+                    height: 20
+                    radius: Theme.radiusInner
+                    color: isCurrent
+                        ? Theme.surfaceAlt
+                        : (wsArea.containsMouse ? Theme.surface : "transparent")
+
+                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: wsLabel
+                        color: isCurrent ? Theme.fg : (wsArea.containsMouse ? Theme.fg : Theme.fgMuted)
+                        font.family: Theme.fontMono
+                        font.pixelSize: Theme.sizeXs
+                        font.weight: isCurrent ? Font.Medium : Font.Normal
+                    }
+
+                    MouseArea {
+                        id: wsArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: bar.focusWorkspace(modelData.idx)
+                    }
+                }
+            }
+        }
+
+        Text {
+            anchors.centerIn: parent
+            text: bar.clockTime
+            color: Theme.fg
+            font.family: Theme.fontMono
+            font.pixelSize: Theme.sizeSm
+            font.weight: Font.Medium
+        }
+
+        RowLayout {
+            anchors.right: parent.right
+            anchors.rightMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 8
 
             Rectangle {
                 visible: Config.spacesEnabled
-                implicitWidth: spaceRow.implicitWidth + Theme.paddingMd * 2
-                height: Math.max(22, bar.implicitHeight - 10)
-                radius: Theme.radiusSm
-                color: spaceArea.containsMouse ? Theme.surfaceHover : Theme.surfaceElevated
-                border.color: Theme.border
-                border.width: Theme.borderWidth
+                implicitWidth: spaceIndicatorRow.implicitWidth + (bar.runningSpaceCount > 0 ? 10 : 8)
+                height: 20
+                radius: Theme.radiusInner
+                color: spaceArea.containsMouse ? Theme.surfaceAlt : (bar.runningSpaceCount > 0 ? Theme.surface : "transparent")
 
                 Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
                 RowLayout {
-                    id: spaceRow
+                    id: spaceIndicatorRow
                     anchors.centerIn: parent
-                    spacing: 5
+                    spacing: 4
 
                     Rectangle {
-                        width: 6
-                        height: 6
-                        radius: 3
-                        color: bar.runningSpaceCount > 0 ? Theme.success : Theme.fgSubtle
+                        width: 5
+                        height: 5
+                        radius: 1
+                        color: bar.runningSpaceCount > 0 ? Theme.fg : Theme.fgMuted
+                        opacity: bar.runningSpaceCount > 0 ? 1.0 : 0.6
                     }
 
                     Text {
-                        text: bar.runningSpaceCount > 0 ? ("Spaces " + bar.runningSpaceCount) : "Spaces"
+                        visible: bar.runningSpaceCount > 0
+                        text: String(bar.runningSpaceCount)
                         color: Theme.fg
-                        font.family: Theme.monoFamily
+                        font.family: Theme.fontMono
                         font.pixelSize: Theme.sizeXs
                         font.weight: Font.Medium
                     }
@@ -396,219 +357,128 @@ PanelWindow {
             }
 
             Rectangle {
-                implicitWidth: appsLabel.implicitWidth + Theme.paddingMd * 2
-                height: Math.max(22, bar.implicitHeight - 10)
-                radius: Theme.radiusSm
-                color: appsArea.containsMouse ? Theme.surfaceHover : "transparent"
+                visible: bar.volumeLevel >= 0
+                width: 20
+                height: 20
+                radius: Theme.radiusInner
+                color: volArea.containsMouse ? Theme.surfaceAlt : "transparent"
 
                 Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
-                Text {
-                    id: appsLabel
+                Row {
                     anchors.centerIn: parent
-                    text: "Apps"
-                    color: appsArea.containsMouse ? Theme.fg : Theme.fgMuted
-                    font.family: Theme.uiFamily
-                    font.pixelSize: Theme.sizeSm
-                    font.weight: Font.Medium
+                    spacing: 2
+                    opacity: bar.volumeMuted ? 0.3 : 1.0
+
+                    Rectangle {
+                        width: 2
+                        height: 4
+                        radius: 1
+                        anchors.bottom: parent.bottom
+                        color: (!bar.volumeMuted && bar.volumeLevel > 0) ? Theme.fg : Theme.fgMuted
+                        opacity: bar.volumeLevel > 0 ? 0.9 : 0.35
+                    }
+
+                    Rectangle {
+                        width: 2
+                        height: 7
+                        radius: 1
+                        anchors.bottom: parent.bottom
+                        color: (!bar.volumeMuted && bar.volumeLevel >= 35) ? Theme.fg : Theme.fgMuted
+                        opacity: bar.volumeLevel >= 35 ? 0.9 : 0.35
+                    }
+
+                    Rectangle {
+                        width: 2
+                        height: 10
+                        radius: 1
+                        anchors.bottom: parent.bottom
+                        color: (!bar.volumeMuted && bar.volumeLevel >= 70) ? Theme.fg : Theme.fgMuted
+                        opacity: bar.volumeLevel >= 70 ? 0.9 : 0.35
+                    }
                 }
 
                 MouseArea {
-                    id: appsArea
+                    id: volArea
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: bar.toggleLauncher()
+                    onClicked: bar.toggleMute()
                 }
             }
 
-            RowLayout {
-                visible: bar.workspaces.length > 0
-                spacing: 4
+            Item {
+                visible: bar.networkKnown
+                width: 14
+                height: 20
 
-                Repeater {
-                    model: bar.workspaces
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 2
+                    opacity: bar.networkOnline ? 0.9 : 0.3
 
                     Rectangle {
-                        readonly property bool isFocused: !!modelData.is_focused
-                        readonly property bool isActive: !!modelData.is_active
-                        readonly property string wsLabel: modelData.name ? String(modelData.name) : String(modelData.idx)
+                        width: 2
+                        height: 4
+                        radius: 1
+                        anchors.bottom: parent.bottom
+                        color: Theme.fgMuted
+                    }
 
-                        implicitWidth: Math.max(22, wsText.implicitWidth + 12)
-                        height: Math.max(20, bar.implicitHeight - 12)
-                        radius: Theme.radiusSm
-                        color: isFocused
-                            ? Theme.accent
-                            : (wsArea.containsMouse ? Theme.surfaceHover : (isActive ? Theme.surfaceElevated : "transparent"))
-                        border.color: isFocused ? Theme.accent : (isActive ? Theme.border : "transparent")
-                        border.width: Theme.borderWidth
+                    Rectangle {
+                        width: 2
+                        height: 7
+                        radius: 1
+                        anchors.bottom: parent.bottom
+                        color: Theme.fgMuted
+                    }
 
-                        Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+                    Rectangle {
+                        width: 2
+                        height: 10
+                        radius: 1
+                        anchors.bottom: parent.bottom
+                        color: Theme.fgMuted
+                    }
+                }
+            }
 
-                        Text {
-                            id: wsText
-                            anchors.centerIn: parent
-                            text: wsLabel
-                            color: isFocused ? Theme.accentFg : (isActive ? Theme.fg : Theme.fgMuted)
-                            font.family: Theme.monoFamily
-                            font.pixelSize: Theme.sizeXs
-                            font.weight: isFocused ? Font.DemiBold : Font.Medium
+            Item {
+                visible: bar.hasBattery
+                width: 20
+                height: 20
+
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 1
+
+                    Rectangle {
+                        width: 16
+                        height: 9
+                        radius: 2
+                        color: "transparent"
+                        border.color: (!bar.batteryCharging && bar.batteryPercent <= 15) ? Theme.danger : Theme.fgMuted
+                        border.width: 1
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.margins: 2
+                            width: Math.max(1, Math.round((parent.width - 4) * (bar.batteryPercent / 100.0)))
+                            radius: 1
+                            color: bar.batteryCharging
+                                ? Theme.fg
+                                : (bar.batteryPercent <= 15 ? Theme.danger : Theme.fgMuted)
                         }
-
-                        MouseArea {
-                            id: wsArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: bar.focusWorkspace(modelData.idx)
-                        }
-                    }
-                }
-            }
-
-            Text {
-                visible: bar.focusedWindowTitle.length > 0
-                text: bar.focusedWindowTitle
-                color: Theme.fgMuted
-                font.family: Theme.uiFamily
-                font.pixelSize: Theme.sizeSm
-                elide: Text.ElideRight
-                Layout.maximumWidth: 320
-                Layout.fillWidth: false
-            }
-
-            Item { Layout.fillWidth: true }
-
-            RowLayout {
-                spacing: 6
-
-                Text {
-                    text: bar.clockTime
-                    color: Theme.fg
-                    font.family: Theme.monoFamily
-                    font.pixelSize: Theme.sizeSm
-                    font.weight: Font.Medium
-                }
-
-                Text {
-                    text: "·"
-                    color: Theme.fgSubtle
-                    font.pixelSize: Theme.sizeSm
-                }
-
-                Text {
-                    text: bar.clockDate
-                    color: Theme.fgMuted
-                    font.family: Theme.uiFamily
-                    font.pixelSize: Theme.sizeXs
-                }
-            }
-
-            Item { Layout.fillWidth: true }
-
-            RowLayout {
-                spacing: Theme.gap
-
-                Rectangle {
-                    visible: bar.volumeText !== "--"
-                    implicitWidth: volLabel.implicitWidth + 12
-                    height: Math.max(22, bar.implicitHeight - 10)
-                    radius: Theme.radiusSm
-                    color: volArea.containsMouse ? Theme.surfaceHover : "transparent"
-
-                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                    Text {
-                        id: volLabel
-                        anchors.centerIn: parent
-                        text: "VOL " + bar.volumeText
-                        color: bar.volumeMuted ? Theme.fgSubtle : Theme.fgMuted
-                        font.family: Theme.monoFamily
-                        font.pixelSize: Theme.sizeXs
                     }
 
-                    MouseArea {
-                        id: volArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: bar.toggleMute()
-                    }
-                }
-
-                Text {
-                    visible: bar.networkText.length > 0
-                    text: bar.networkText === "offline" ? "NET off" : ("NET " + bar.networkText)
-                    color: bar.networkText === "offline" ? Theme.fgSubtle : Theme.fgMuted
-                    font.family: Theme.monoFamily
-                    font.pixelSize: Theme.sizeXs
-                    elide: Text.ElideRight
-                    Layout.maximumWidth: 120
-                }
-
-                Text {
-                    visible: bar.hasBattery
-                    text: "BAT " + bar.batteryText
-                    color: bar.batteryCharging ? Theme.success : Theme.fgMuted
-                    font.family: Theme.monoFamily
-                    font.pixelSize: Theme.sizeXs
-                }
-
-                Rectangle {
-                    width: 1
-                    height: 14
-                    color: Theme.border
-                }
-
-                Rectangle {
-                    implicitWidth: settingsLabel.implicitWidth + 12
-                    height: Math.max(22, bar.implicitHeight - 10)
-                    radius: Theme.radiusSm
-                    color: settingsArea.containsMouse ? Theme.surfaceHover : "transparent"
-
-                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                    Text {
-                        id: settingsLabel
-                        anchors.centerIn: parent
-                        text: "Settings"
-                        color: settingsArea.containsMouse ? Theme.fg : Theme.fgMuted
-                        font.family: Theme.uiFamily
-                        font.pixelSize: Theme.sizeSm
-                    }
-
-                    MouseArea {
-                        id: settingsArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: bar.toggleSettings()
-                    }
-                }
-
-                Rectangle {
-                    implicitWidth: lockLabel.implicitWidth + 12
-                    height: Math.max(22, bar.implicitHeight - 10)
-                    radius: Theme.radiusSm
-                    color: lockArea.containsMouse ? Theme.surfaceHover : "transparent"
-
-                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                    Text {
-                        id: lockLabel
-                        anchors.centerIn: parent
-                        text: "Lock"
-                        color: lockArea.containsMouse ? Theme.fg : Theme.fgMuted
-                        font.family: Theme.uiFamily
-                        font.pixelSize: Theme.sizeSm
-                    }
-
-                    MouseArea {
-                        id: lockArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: bar.triggerLock()
+                    Rectangle {
+                        width: 2
+                        height: 4
+                        radius: 1
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: Theme.fgMuted
                     }
                 }
             }

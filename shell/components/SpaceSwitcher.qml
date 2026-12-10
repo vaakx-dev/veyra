@@ -42,7 +42,7 @@ PanelWindow {
     function createNewSpace() {
         const trimmed = newSpaceName.trim()
         if (trimmed.length === 0) {
-            errorText = "Enter a space name."
+            errorText = "Enter a space name"
             return
         }
         newSpaceName = ""
@@ -104,66 +104,51 @@ PanelWindow {
     }
 
     Rectangle {
-        anchors.centerIn: parent
-        width: 560
-        implicitHeight: col.implicitHeight + Theme.paddingLg * 2
-        radius: Theme.radiusLg
+        anchors.right: parent.right
+        anchors.rightMargin: 8
+        anchors.top: Config.barPosition !== "bottom" ? parent.top : undefined
+        anchors.topMargin: Config.barPosition !== "bottom" ? (Config.barHeight + 8) : 0
+        anchors.bottom: Config.barPosition === "bottom" ? parent.bottom : undefined
+        anchors.bottomMargin: Config.barPosition === "bottom" ? (Config.barHeight + 8) : 0
+        width: 280
+        implicitHeight: col.implicitHeight + Theme.panelPadding * 2
+        radius: Theme.radius
         color: Theme.surface
-        border.color: Theme.borderFocus
+        border.color: Theme.border
         border.width: Theme.borderWidth
 
         Keys.onEscapePressed: switcher.open = false
 
+        MouseArea {
+            anchors.fill: parent
+        }
+
         ColumnLayout {
             id: col
             anchors.fill: parent
-            anchors.margins: Theme.paddingLg
-            spacing: Theme.gap
+            anchors.margins: Theme.panelPadding
+            spacing: Theme.itemGap
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Theme.gap
-
-                Text {
-                    text: "Agent Spaces"
-                    color: Theme.fg
-                    font.family: Theme.uiFamily
-                    font.pixelSize: Theme.sizeLg
-                    font.weight: Font.DemiBold
-                }
-
-                Item { Layout.fillWidth: true }
-
-                Text {
-                    text: switcher.spaces.length + " total"
-                    color: Theme.fgMuted
-                    font.family: Theme.monoFamily
-                    font.pixelSize: Theme.sizeXs
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.gap
+                spacing: Theme.panelPadding
 
                 Rectangle {
                     Layout.fillWidth: true
-                    height: 34
-                    radius: Theme.radiusSm
-                    color: Theme.surfaceElevated
-                    border.color: createInput.activeFocus ? Theme.borderFocus : Theme.border
-                    border.width: Theme.borderWidth
+                    height: Theme.rowHeight
+                    radius: Theme.radiusControl
+                    color: Theme.surfaceAlt
 
                     TextInput {
                         id: createInput
                         anchors.fill: parent
-                        anchors.leftMargin: Theme.paddingMd
-                        anchors.rightMargin: Theme.paddingMd
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
                         verticalAlignment: Text.AlignVCenter
                         color: Theme.fg
                         selectionColor: Theme.accent
-                        selectedTextColor: Theme.accentFg
-                        font.family: Theme.monoFamily
+                        selectedTextColor: Theme.onAccent
+                        font.family: Theme.fontMono
                         font.pixelSize: Theme.sizeSm
                         text: switcher.newSpaceName
                         onTextChanged: switcher.newSpaceName = text
@@ -174,9 +159,9 @@ PanelWindow {
                         Text {
                             anchors.fill: parent
                             verticalAlignment: Text.AlignVCenter
-                            text: "new-space-name"
-                            color: Theme.fgSubtle
-                            font.family: Theme.monoFamily
+                            text: "New space..."
+                            color: Theme.fgMuted
+                            font.family: Theme.fontMono
                             font.pixelSize: Theme.sizeSm
                             visible: createInput.text.length === 0
                         }
@@ -184,22 +169,19 @@ PanelWindow {
                 }
 
                 Rectangle {
-                    implicitWidth: createLabel.implicitWidth + Theme.paddingLg * 2
-                    height: 34
-                    radius: Theme.radiusSm
-                    color: createBtnArea.containsMouse ? Theme.accent : Theme.surfaceElevated
-                    border.color: Theme.borderFocus
-                    border.width: Theme.borderWidth
+                    width: Theme.rowHeight
+                    height: Theme.rowHeight
+                    radius: Theme.radiusControl
+                    color: createBtnArea.containsMouse ? Theme.fg : Theme.surfaceAlt
 
                     Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
                     Text {
-                        id: createLabel
                         anchors.centerIn: parent
-                        text: "Create"
-                        color: createBtnArea.containsMouse ? Theme.accentFg : Theme.fg
-                        font.family: Theme.uiFamily
-                        font.pixelSize: Theme.sizeSm
+                        text: "+"
+                        color: createBtnArea.containsMouse ? Theme.onAccent : Theme.fg
+                        font.family: Theme.fontMono
+                        font.pixelSize: Theme.fontSize
                         font.weight: Font.Medium
                     }
 
@@ -217,9 +199,11 @@ PanelWindow {
             Text {
                 visible: switcher.errorText.length > 0
                 Layout.fillWidth: true
+                Layout.leftMargin: 6
+                Layout.rightMargin: 6
                 text: switcher.errorText
                 color: Theme.danger
-                font.family: Theme.monoFamily
+                font.family: Theme.fontMono
                 font.pixelSize: Theme.sizeXs
                 wrapMode: Text.WordWrap
             }
@@ -227,17 +211,17 @@ PanelWindow {
             Rectangle {
                 visible: switcher.spaces.length === 0
                 Layout.fillWidth: true
-                height: 44
-                radius: Theme.radiusSm
-                color: Theme.surfaceElevated
-                border.color: Theme.border
-                border.width: Theme.borderWidth
+                height: Theme.rowHeight
+                radius: Theme.radiusControl
+                color: "transparent"
 
                 Text {
-                    anchors.centerIn: parent
-                    text: "No spaces yet. Create one above."
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 8
+                    text: "No spaces"
                     color: Theme.fgMuted
-                    font.family: Theme.uiFamily
+                    font.family: Theme.fontSans
                     font.pixelSize: Theme.sizeSm
                 }
             }
@@ -246,87 +230,94 @@ PanelWindow {
                 model: switcher.spaces
 
                 Rectangle {
+                    required property var modelData
                     readonly property bool isRunning: modelData.status === "running"
-                    readonly property string resolutionText: (modelData.width || 1920) + "x" + (modelData.height || 1080)
 
                     Layout.fillWidth: true
-                    height: 54
-                    radius: Theme.radiusSm
-                    color: Theme.surfaceElevated
-                    border.color: Theme.border
-                    border.width: Theme.borderWidth
+                    height: Theme.rowHeight
+                    radius: Theme.radiusControl
+                    color: rowHover.containsMouse ? Theme.surfaceAlt : "transparent"
+
+                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+
+                    MouseArea {
+                        id: rowHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: {
+                            if (isRunning) {
+                                switcher.attachToSpace(modelData.name)
+                            }
+                        }
+                    }
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: Theme.paddingMd
-                        anchors.rightMargin: Theme.paddingMd
-                        spacing: Theme.gap
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 4
+                        spacing: 6
 
                         Rectangle {
-                            width: 8
-                            height: 8
-                            radius: 4
-                            color: isRunning ? Theme.success : Theme.fgSubtle
+                            width: 5
+                            height: 5
+                            radius: 1
+                            color: isRunning ? Theme.fg : Theme.fgMuted
+                            opacity: isRunning ? 1.0 : 0.4
                         }
 
-                        ColumnLayout {
+                        Text {
                             Layout.fillWidth: true
-                            spacing: 2
+                            text: modelData.name || ""
+                            color: isRunning ? Theme.fg : Theme.fgMuted
+                            font.family: Theme.fontMono
+                            font.pixelSize: Theme.sizeSm
+                            font.weight: isRunning ? Font.Medium : Font.Normal
+                            elide: Text.ElideRight
+                        }
 
-                            RowLayout {
-                                spacing: Theme.gap
+                        Rectangle {
+                            visible: isRunning
+                            implicitWidth: attachLabel.implicitWidth + 10
+                            height: 20
+                            radius: Theme.radiusInner
+                            color: attachArea.containsMouse ? Theme.fg : Theme.canvas
 
-                                Text {
-                                    text: modelData.name || ""
-                                    color: Theme.fg
-                                    font.family: Theme.monoFamily
-                                    font.pixelSize: Theme.sizeSm
-                                    font.weight: Font.DemiBold
-                                }
+                            Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
-                                Text {
-                                    text: isRunning ? "running" : "stopped"
-                                    color: isRunning ? Theme.success : Theme.fgMuted
-                                    font.family: Theme.monoFamily
-                                    font.pixelSize: Theme.sizeXs
-                                }
+                            Text {
+                                id: attachLabel
+                                anchors.centerIn: parent
+                                text: "Attach"
+                                color: attachArea.containsMouse ? Theme.onAccent : Theme.fg
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.sizeXs
+                                font.weight: Font.Medium
                             }
 
-                            RowLayout {
-                                spacing: Theme.gap
-
-                                Text {
-                                    text: modelData.wayland_display || ""
-                                    color: Theme.fgMuted
-                                    font.family: Theme.monoFamily
-                                    font.pixelSize: Theme.sizeXs
-                                }
-
-                                Text {
-                                    text: resolutionText
-                                    color: Theme.fgSubtle
-                                    font.family: Theme.monoFamily
-                                    font.pixelSize: Theme.sizeXs
-                                }
+                            MouseArea {
+                                id: attachArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: switcher.attachToSpace(modelData.name)
                             }
                         }
 
                         Rectangle {
-                            implicitWidth: toggleLabel.implicitWidth + Theme.paddingMd * 2
-                            height: 26
-                            radius: Theme.radiusSm
-                            color: toggleArea.containsMouse ? Theme.surfaceHover : Theme.surface
-                            border.color: Theme.border
-                            border.width: Theme.borderWidth
+                            implicitWidth: toggleLabel.implicitWidth + 10
+                            height: 20
+                            radius: Theme.radiusInner
+                            color: toggleArea.containsMouse ? Theme.canvas : "transparent"
+
+                            Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
                             Text {
                                 id: toggleLabel
                                 anchors.centerIn: parent
                                 text: isRunning ? "Stop" : "Start"
-                                color: Theme.fg
-                                font.family: Theme.uiFamily
+                                color: toggleArea.containsMouse ? Theme.fg : Theme.fgMuted
+                                font.family: Theme.fontSans
                                 font.pixelSize: Theme.sizeXs
-                                font.weight: Font.Medium
                             }
 
                             MouseArea {
@@ -345,49 +336,19 @@ PanelWindow {
                         }
 
                         Rectangle {
-                            visible: isRunning
-                            implicitWidth: attachLabel.implicitWidth + Theme.paddingMd * 2
-                            height: 26
-                            radius: Theme.radiusSm
-                            color: attachArea.containsMouse ? Theme.accent : Theme.surface
-                            border.color: Theme.borderFocus
-                            border.width: Theme.borderWidth
+                            width: 20
+                            height: 20
+                            radius: Theme.radiusInner
+                            color: destroyArea.containsMouse ? Theme.canvas : "transparent"
+
+                            Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
                             Text {
-                                id: attachLabel
                                 anchors.centerIn: parent
-                                text: "Attach"
-                                color: attachArea.containsMouse ? Theme.accentFg : Theme.fg
-                                font.family: Theme.uiFamily
-                                font.pixelSize: Theme.sizeXs
-                                font.weight: Font.Medium
-                            }
-
-                            MouseArea {
-                                id: attachArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: switcher.attachToSpace(modelData.name)
-                            }
-                        }
-
-                        Rectangle {
-                            implicitWidth: destroyLabel.implicitWidth + Theme.paddingMd * 2
-                            height: 26
-                            radius: Theme.radiusSm
-                            color: destroyArea.containsMouse ? Theme.danger : Theme.surface
-                            border.color: Theme.border
-                            border.width: Theme.borderWidth
-
-                            Text {
-                                id: destroyLabel
-                                anchors.centerIn: parent
-                                text: "Destroy"
-                                color: destroyArea.containsMouse ? Theme.accentFg : Theme.danger
-                                font.family: Theme.uiFamily
-                                font.pixelSize: Theme.sizeXs
-                                font.weight: Font.Medium
+                                text: "×"
+                                color: destroyArea.containsMouse ? Theme.danger : Theme.fgMuted
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.sizeSm
                             }
 
                             MouseArea {

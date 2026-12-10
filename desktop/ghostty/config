@@ -1,0 +1,36 @@
+command = /usr/bin/fish
+font-family = JetBrainsMono Nerd Font
+font-size = 10.5
+window-padding-x = 12
+window-padding-y = 10
+window-decoration = false
+confirm-close-surface = false
+scrollback-limit = 10000
+cursor-style = bar
+cursor-style-blink = false
+
+background = 141414
+foreground = f2f2f2
+cursor-color = f2f2f2
+selection-background = f2f2f2
+selection-foreground = 141414
+
+palette = 0=2a2a2a
+palette = 1=d96b6b
+palette = 2=6ec28b
+palette = 3=d6a45b
+palette = 4=7a9ec2
+palette = 5=a68ec2
+palette = 6=6eb5b5
+palette = 7=969696
+palette = 8=525252
+palette = 9=d96b6b
+palette = 10=6ec28b
+palette = 11=d6a45b
+palette = 12=96b5d4
+palette = 13=bca8d4
+palette = 14=8bc9c9
+palette = 15=f2f2f2
+
+config-file = ?~/.config/veyra/ghostty-theme
+config-file = ?~/.config/veyra/ghostty.conf
