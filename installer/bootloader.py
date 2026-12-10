@@ -28,6 +28,7 @@ class BootloaderConfig:
     pacman_hook: str
     install_commands: tuple[list[str], ...]
     detected_os_entries: tuple[BootEntry, ...]
+    is_uefi: bool = True
 
 
 def _normalize_efi_rel(path: str) -> str:
@@ -63,10 +64,13 @@ def detect_esp_bootloaders(
 
 
 def _extract_disk_and_part(efi_partition: str) -> tuple[str, str]:
-    match = re.match(r"^(/dev/.+?)(?:p)?(\d+)$", efi_partition)
-    if not match:
-        return efi_partition, "1"
-    return match.group(1), match.group(2)
+    nvme_match = re.match(r"^(/dev/(?:nvme\d+n\d+|mmcblk\d+|loop\d+))p(\d+)$", efi_partition)
+    if nvme_match:
+        return nvme_match.group(1), nvme_match.group(2)
+    generic_match = re.match(r"^(/dev/[a-zA-Z]+)(\d+)$", efi_partition)
+    if generic_match:
+        return generic_match.group(1), generic_match.group(2)
+    return efi_partition, "1"
 
 
 def generate_limine_conf(
@@ -74,7 +78,6 @@ def generate_limine_conf(
     microcode_image: str | None = None,
     kernel_params: tuple[str, ...] = (),
     other_entries: tuple[BootEntry, ...] = (),
-    include_snapshot_template: bool = True,
     timeout: int = 5,
 ) -> str:
     extra = " ".join(param for param in kernel_params if param).strip()
@@ -113,28 +116,6 @@ def generate_limine_conf(
             f"    cmdline: {fallback_cmdline}",
         ]
     )
-
-    if include_snapshot_template:
-        snap_cmdline = f"root=UUID={root_uuid} rootflags=subvol=@snapshots/1/snapshot rw"
-        if extra:
-            snap_cmdline = f"{snap_cmdline} {extra}"
-        lines.extend(
-            [
-                "",
-                "/Veyra Linux (Snapshots)",
-                "    /Snapshot 1 (Rollback Template)",
-                "        protocol: linux",
-                "        kernel_path: boot():/vmlinuz-linux",
-            ]
-        )
-        if microcode_image:
-            lines.append(f"        module_path: boot():/{microcode_image}")
-        lines.extend(
-            [
-                "        module_path: boot():/initramfs-linux.img",
-                f"        cmdline: {snap_cmdline}",
-            ]
-        )
 
     for entry in other_entries:
         rel_path = _normalize_efi_rel(entry.path)
@@ -223,15 +204,18 @@ def build_bootloader_config(
     esp_root: Path | None = None,
     existing_esp_paths: list[str] | None = None,
     timeout: int = 5,
+    is_uefi: bool | None = None,
+    mode: str = "dual-boot",
+    target_disk: str = "",
 ) -> BootloaderConfig:
     mount_base = mount_root.rstrip("/") or "/mnt"
+    uefi_enabled = Path("/sys/firmware/efi").is_dir() if is_uefi is None else bool(is_uefi)
     other_entries = detect_esp_bootloaders(esp_root=esp_root, existing_paths=existing_esp_paths)
     limine_conf = generate_limine_conf(
         root_uuid=root_uuid,
         microcode_image=microcode_image,
         kernel_params=kernel_params,
         other_entries=other_entries,
-        include_snapshot_template=True,
         timeout=timeout,
     )
     snapper_sync_script = generate_limine_snapper_sync_script(
@@ -241,27 +225,46 @@ def build_bootloader_config(
     )
     pacman_hook = generate_limine_pacman_hook()
     disk_dev, part_num = _extract_disk_and_part(efi_partition)
-    install_commands: tuple[list[str], ...] = (
-        ["mkdir", "-p", f"{mount_base}/boot/EFI/limine", f"{mount_base}/boot/limine"],
-        ["cp", f"{mount_base}/usr/share/limine/BOOTX64.EFI", f"{mount_base}/boot/EFI/limine/BOOTX64.EFI"],
-        [
-            "efibootmgr",
-            "--create",
-            "--disk",
-            disk_dev,
-            "--part",
-            part_num,
-            "--loader",
-            "\\EFI\\limine\\BOOTX64.EFI",
-            "--label",
-            "Veyra Linux",
-            "--unicode",
-        ],
-    )
+    resolved_disk = target_disk or disk_dev
+
+    commands: list[list[str]] = []
+    if uefi_enabled:
+        commands.append(["mkdir", "-p", f"{mount_base}/boot/EFI/limine", f"{mount_base}/boot/limine"])
+        commands.append(
+            ["cp", f"{mount_base}/usr/share/limine/BOOTX64.EFI", f"{mount_base}/boot/EFI/limine/BOOTX64.EFI"]
+        )
+        if mode == "full-disk":
+            commands.append(["mkdir", "-p", f"{mount_base}/boot/EFI/BOOT"])
+            commands.append(
+                ["cp", f"{mount_base}/usr/share/limine/BOOTX64.EFI", f"{mount_base}/boot/EFI/BOOT/BOOTX64.EFI"]
+            )
+        commands.append(
+            [
+                "efibootmgr",
+                "--create",
+                "--disk",
+                disk_dev,
+                "--part",
+                part_num,
+                "--loader",
+                "\\EFI\\limine\\BOOTX64.EFI",
+                "--label",
+                "Veyra Linux",
+                "--unicode",
+            ]
+        )
+    else:
+        commands.append(["mkdir", "-p", f"{mount_base}/boot/limine"])
+        commands.append(
+            ["cp", f"{mount_base}/usr/share/limine/limine-bios.sys", f"{mount_base}/boot/limine/limine-bios.sys"]
+        )
+        commands.append(["arch-chroot", mount_base, "limine", "bios-install", resolved_disk])
+
     return BootloaderConfig(
         limine_conf=limine_conf,
         snapper_sync_script=snapper_sync_script,
         pacman_hook=pacman_hook,
-        install_commands=install_commands,
+        install_commands=tuple(commands),
         detected_os_entries=other_entries,
+        is_uefi=uefi_enabled,
     )

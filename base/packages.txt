@@ -2,6 +2,7 @@ base
 linux
 linux-firmware
 base-devel
+sudo
 git
 curl
 python

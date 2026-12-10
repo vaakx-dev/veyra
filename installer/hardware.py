@@ -12,10 +12,17 @@ NVIDIA_WAYLAND_ENV: dict[str, str] = {
     "NVD_BACKEND": "direct",
 }
 
+NVIDIA_KMS_MODULES: tuple[str, ...] = (
+    "nvidia",
+    "nvidia_modeset",
+    "nvidia_uvm",
+    "nvidia_drm",
+)
+
 GPU_PACKAGES: dict[str, tuple[str, ...]] = {
     "amd": ("mesa", "vulkan-radeon", "libva-mesa-driver"),
     "intel": ("mesa", "vulkan-intel", "intel-media-driver"),
-    "nvidia": ("nvidia-dkms", "nvidia-utils", "egl-wayland"),
+    "nvidia": ("linux-headers", "nvidia-dkms", "nvidia-utils", "egl-wayland"),
 }
 
 LAPTOP_PACKAGES: tuple[str, ...] = (
@@ -38,6 +45,7 @@ class HardwareProfile:
     packages: tuple[str, ...]
     env_vars: dict[str, str]
     kernel_params: tuple[str, ...]
+    is_uefi: bool = True
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -48,6 +56,7 @@ class HardwareProfile:
             "is_laptop": self.is_laptop,
             "has_battery": self.has_battery,
             "has_backlight": self.has_backlight,
+            "is_uefi": self.is_uefi,
             "packages": list(self.packages),
             "env_vars": dict(self.env_vars),
             "kernel_params": list(self.kernel_params),
@@ -79,6 +88,11 @@ def _list_sys_class(subdir: str) -> list[str]:
     if not base.is_dir():
         return []
     return sorted(entry.name for entry in base.iterdir())
+
+
+def detect_uefi(sys_efi_path: Path | None = None) -> bool:
+    target = Path("/sys/firmware/efi") if sys_efi_path is None else sys_efi_path
+    return target.is_dir()
 
 
 def detect_cpu_vendor(cpuinfo_text: str | None = None) -> str:
@@ -138,6 +152,7 @@ def detect_hardware(
     lspci_text: str | None = None,
     power_supply_entries: list[str] | None = None,
     backlight_entries: list[str] | None = None,
+    is_uefi: bool | None = None,
 ) -> HardwareProfile:
     cpu_vendor = detect_cpu_vendor(cpuinfo_text)
     gpu_vendors = detect_gpu_vendors(lspci_text)
@@ -145,6 +160,7 @@ def detect_hardware(
         power_supply_entries=power_supply_entries,
         backlight_entries=backlight_entries,
     )
+    uefi_enabled = detect_uefi() if is_uefi is None else bool(is_uefi)
 
     microcode_package: str | None = None
     microcode_image: str | None = None
@@ -182,4 +198,5 @@ def detect_hardware(
         packages=_dedupe(packages),
         env_vars=env_vars,
         kernel_params=tuple(kernel_params),
+        is_uefi=uefi_enabled,
     )

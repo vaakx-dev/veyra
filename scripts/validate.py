@@ -255,12 +255,24 @@ def validate_qml_files(files: list[Path]) -> list[str]:
     return errors
 
 
+def validate_kdl_files(files: list[Path]) -> list[str]:
+    errors: list[str] = []
+    for path in files:
+        if path.suffix != ".kdl":
+            continue
+        text = path.read_text(encoding="utf-8")
+        _, cleaned = strip_c_strings_and_find_comments(text)
+        errors.extend(check_balanced_delimiters(path, cleaned))
+    return errors
+
+
 def main() -> int:
     files = iter_repo_files()
     errors: list[str] = []
     errors.extend(validate_json_files(files))
     errors.extend(audit_comments(files))
     errors.extend(validate_qml_files(files))
+    errors.extend(validate_kdl_files(files))
 
     if errors:
         for err in errors:
@@ -269,7 +281,8 @@ def main() -> int:
 
     json_count = sum(1 for p in files if p.suffix == ".json")
     qml_count = sum(1 for p in files if p.suffix == ".qml")
-    print(f"OK: {json_count} JSON files, {qml_count} QML files, 0 comments across {len(files)} files.")
+    kdl_count = sum(1 for p in files if p.suffix == ".kdl")
+    print(f"OK: {json_count} JSON files, {qml_count} QML files, {kdl_count} KDL files, 0 comments across {len(files)} files.")
     return 0
 
 

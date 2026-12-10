@@ -1,0 +1,45 @@
+input {
+    keyboard {
+        xkb {
+            layout "us"
+        }
+        repeat-delay 250
+        repeat-rate 35
+    }
+
+    touchpad {
+        tap
+        natural-scroll
+        dwt
+    }
+}
+
+layout {
+    gaps 0
+    background-color "#141414"
+
+    focus-ring {
+        off
+    }
+
+    border {
+        off
+    }
+}
+
+prefer-no-csd
+
+hotkey-overlay {
+    skip-at-startup
+}
+
+environment {
+    XDG_CURRENT_DESKTOP "niri"
+    XDG_SESSION_TYPE "wayland"
+    QT_QPA_PLATFORM "wayland"
+}
+
+binds {
+    Super+Return { spawn "ghostty"; }
+    Super+Shift+E { quit; }
+}

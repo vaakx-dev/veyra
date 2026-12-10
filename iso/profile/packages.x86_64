@@ -29,3 +29,17 @@ rsync
 openssh
 micro
 fish
+niri
+quickshell
+ghostty
+mesa
+vulkan-intel
+vulkan-radeon
+qt6-base
+qt6-declarative
+qt6-wayland
+polkit
+inter-font
+ttf-jetbrains-mono-nerd
+dbus-broker
+yay-bin

@@ -3,20 +3,37 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 REPO_ROOT_DEFAULT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT_DEFAULT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT_DEFAULT))
 
 from installer.bootloader import BootloaderConfig, build_bootloader_config
-from installer.disk import DiskPlan, build_disk_plan, execute_disk_plan
-from installer.hardware import HardwareProfile, detect_hardware
-from installer.tui import is_app_available, run_tui_wizard
+from installer.disk import (
+    DiskPlan,
+    build_disk_plan,
+    detect_live_boot_disks,
+    execute_disk_plan,
+    list_candidate_disks,
+    parent_disk_path,
+)
+from installer.hardware import NVIDIA_KMS_MODULES, HardwareProfile, detect_hardware
+from installer.network import connect_wifi, probe_network, scan_wifi
+from installer.tui import DEFAULT_KEYMAPS, is_app_available, run_tui_wizard
+
+ProgressCallback = Callable[[dict[str, Any]], None]
+
+PLACEHOLDER_UUID = "00000000-0000-4000-8000-000000000000"
+LOCAL_REPO_DIR = Path("/opt/veyra/repo")
+LOCAL_REPO_DB_NAME = "veyra-local.db.tar.gz"
 
 ENABLED_SERVICES: tuple[str, ...] = (
     "NetworkManager",
@@ -25,6 +42,44 @@ ENABLED_SERVICES: tuple[str, ...] = (
     "greetd",
     "snapper-timeline.timer",
     "snapper-cleanup.timer",
+)
+
+FALLBACK_TIMEZONES: tuple[str, ...] = (
+    "UTC",
+    "America/New_York",
+    "America/Chicago",
+    "America/Denver",
+    "America/Los_Angeles",
+    "America/Toronto",
+    "America/Sao_Paulo",
+    "Europe/London",
+    "Europe/Berlin",
+    "Europe/Paris",
+    "Europe/Madrid",
+    "Europe/Rome",
+    "Europe/Amsterdam",
+    "Europe/Stockholm",
+    "Europe/Warsaw",
+    "Asia/Dubai",
+    "Asia/Kolkata",
+    "Asia/Singapore",
+    "Asia/Shanghai",
+    "Asia/Seoul",
+    "Asia/Tokyo",
+    "Australia/Sydney",
+    "Australia/Melbourne",
+    "Pacific/Auckland",
+)
+
+INSTALL_STEPS: tuple[str, ...] = (
+    "Partitioning & formatting disk",
+    "Installing base system (pacstrap)",
+    "Generating filesystem table (fstab)",
+    "Writing system configuration",
+    "Installing Limine bootloader",
+    "Configuring system & user",
+    "Installing opt-in applications",
+    "Finalizing installation",
 )
 
 
@@ -43,6 +98,66 @@ def load_app_catalog(repo_root: Path) -> list[dict[str, Any]]:
     data = json.loads(catalog_path.read_text(encoding="utf-8"))
     apps = data.get("apps", [])
     return apps if isinstance(apps, list) else []
+
+
+def list_timezones(zoneinfo_dir: Path | None = None) -> list[str]:
+    base = Path("/usr/share/zoneinfo") if zoneinfo_dir is None else zoneinfo_dir
+    tab_file = base / "zone1970.tab"
+    if tab_file.is_file():
+        zones: list[str] = ["UTC"]
+        seen: set[str] = {"UTC"}
+        for raw_line in tab_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) >= 3:
+                tz = parts[2].strip()
+                if tz and tz not in seen:
+                    seen.add(tz)
+                    zones.append(tz)
+        if len(zones) > 1:
+            return ["UTC", *sorted(zones[1:])]
+    return list(FALLBACK_TIMEZONES)
+
+
+def build_probe_payload(
+    repo_root: Path,
+    hardware: HardwareProfile | None = None,
+    lsblk_json: str | None = None,
+    mounts_text: str | None = None,
+    nmcli_output: str | None = None,
+    zoneinfo_dir: Path | None = None,
+) -> dict[str, Any]:
+    hw = hardware or detect_hardware()
+    disks = list_candidate_disks(lsblk_json=lsblk_json, mounts_text=mounts_text)
+    network = probe_network(nmcli_output=nmcli_output)
+    catalog = load_app_catalog(repo_root)
+    apps = [
+        {
+            "id": str(app.get("id", "")),
+            "name": str(app.get("name", "")),
+            "category": str(app.get("category", "")),
+            "source": str(app.get("method", "")),
+            "description": str(app.get("description", "")),
+            "available": is_app_available(app),
+        }
+        for app in catalog
+        if isinstance(app, dict) and app.get("id")
+    ]
+    return {
+        "hardware": {
+            "cpu_vendor": hw.cpu_vendor,
+            "gpu_vendors": list(hw.gpu_vendors),
+            "is_laptop": hw.is_laptop,
+            "is_uefi": hw.is_uefi,
+        },
+        "disks": disks,
+        "network": network,
+        "timezones": list_timezones(zoneinfo_dir=zoneinfo_dir),
+        "keymaps": list(DEFAULT_KEYMAPS),
+        "apps": apps,
+    }
 
 
 def filter_opt_in_apps(
@@ -81,10 +196,106 @@ def render_greetd_config() -> str:
     )
 
 
-def _merge_packages(base_packages: list[str], hardware_packages: tuple[str, ...]) -> list[str]:
+def strip_fstab_subvolid(fstab_text: str) -> str:
+    cleaned = re.sub(r"subvolid=[^,\s]+,", "", fstab_text)
+    cleaned = re.sub(r",subvolid=[^,\s]+", "", cleaned)
+    return cleaned
+
+
+def enable_locale_in_gen(locale_gen_text: str, locale: str) -> str:
+    pattern = re.compile(rf"^#\s*({re.escape(locale)}(?:\s+.*)?)$")
+    active_pattern = re.compile(rf"^{re.escape(locale)}(?:\s+.*)?$")
+    lines_out: list[str] = []
+    found = False
+
+    for line in locale_gen_text.splitlines():
+        stripped = line.strip()
+        if active_pattern.match(stripped):
+            found = True
+            lines_out.append(line)
+            continue
+        match = pattern.match(stripped)
+        if match:
+            found = True
+            lines_out.append(match.group(1))
+            continue
+        lines_out.append(line)
+
+    if not found:
+        suffix = "" if " " in locale.strip() else " UTF-8"
+        lines_out.append(f"{locale.strip()}{suffix}")
+
+    return "\n".join(lines_out) + "\n"
+
+
+def enable_multilib_in_pacman_conf(pacman_conf_text: str) -> str:
+    lines = pacman_conf_text.splitlines()
+    out: list[str] = []
+    idx = 0
+    already_enabled = any(line.strip() == "[multilib]" for line in lines)
+    if already_enabled:
+        return pacman_conf_text
+
+    while idx < len(lines):
+        if re.match(r"^\s*#\s*\[multilib\]\s*$", lines[idx]):
+            out.append("[multilib]")
+            if idx + 1 < len(lines) and re.match(r"^\s*#\s*Include\s*=", lines[idx + 1]):
+                out.append(re.sub(r"^\s*#\s*", "", lines[idx + 1]))
+                idx += 2
+                continue
+            idx += 1
+            continue
+        out.append(lines[idx])
+        idx += 1
+
+    return "\n".join(out) + "\n"
+
+
+def add_mkinitcpio_modules(mkinitcpio_text: str, modules: tuple[str, ...]) -> str:
+    if not modules:
+        return mkinitcpio_text
+    pattern = re.compile(r"^MODULES=\(([^)]*)\)", re.MULTILINE)
+    match = pattern.search(mkinitcpio_text)
+    if not match:
+        suffix = "" if mkinitcpio_text.endswith("\n") or not mkinitcpio_text else "\n"
+        return f"{mkinitcpio_text}{suffix}MODULES=({' '.join(modules)})\n"
+
+    existing = match.group(1).split()
+    merged = list(existing)
+    for mod in modules:
+        if mod not in merged:
+            merged.append(mod)
+    replacement = f"MODULES=({' '.join(merged)})"
+    return mkinitcpio_text[: match.start()] + replacement + mkinitcpio_text[match.end() :]
+
+
+def build_pacstrap_pacman_conf(base_conf_text: str, repo_dir: Path = LOCAL_REPO_DIR) -> str:
+    if "[veyra-local]" in base_conf_text:
+        return base_conf_text
+    section = (
+        "\n[veyra-local]\n"
+        "SigLevel = Optional TrustAll\n"
+        f"Server = file://{repo_dir.as_posix()}\n"
+    )
+    return base_conf_text.rstrip("\n") + "\n" + section
+
+
+def set_chroot_passwords(mount_root: str, username: str, password: str) -> None:
+    if not password:
+        return
+    payload = f"{username}:{password}\nroot:{password}\n"
+    subprocess.run(
+        ["arch-chroot", mount_root, "chpasswd"],
+        input=payload,
+        text=True,
+        check=True,
+    )
+
+
+def _merge_packages(base_packages: list[str], extra_packages: tuple[str, ...]) -> list[str]:
     merged: list[str] = []
     seen: set[str] = set()
-    for pkg in (*base_packages, *hardware_packages):
+    for pkg in (*base_packages, *extra_packages):
         if pkg and pkg not in seen:
             seen.add(pkg)
             merged.append(pkg)
@@ -101,6 +312,7 @@ def _resolve_hardware(config: dict[str, Any], hardware: HardwareProfile | None) 
             lspci_text=probe.get("lspci"),
             power_supply_entries=probe.get("power_supply"),
             backlight_entries=probe.get("backlight"),
+            is_uefi=probe.get("is_uefi"),
         )
     return detect_hardware()
 
@@ -109,14 +321,35 @@ def _detect_root_uuid(root_partition: str, dry_run: bool, override: str | None =
     if override:
         return override
     if dry_run:
-        return "00000000-0000-4000-8000-000000000000"
+        return PLACEHOLDER_UUID
     proc = subprocess.run(
         ["blkid", "-s", "UUID", "-o", "value", root_partition],
         capture_output=True,
         text=True,
         check=True,
     )
-    return proc.stdout.strip()
+    uuid = proc.stdout.strip()
+    if not uuid:
+        raise RuntimeError(f"Could not determine UUID for {root_partition}")
+    return uuid
+
+
+def _apply_bootloader_to_plan(plan: dict[str, Any], bootloader: BootloaderConfig) -> None:
+    mount_root = plan["mount_root"]
+    plan["bootloader"] = {
+        "limine_conf": bootloader.limine_conf,
+        "snapper_sync_script": bootloader.snapper_sync_script,
+        "pacman_hook": bootloader.pacman_hook,
+        "install_commands": [list(cmd) for cmd in bootloader.install_commands],
+        "detected_os_entries": [
+            {"name": entry.name, "protocol": entry.protocol, "path": entry.path}
+            for entry in bootloader.detected_os_entries
+        ],
+        "is_uefi": bootloader.is_uefi,
+    }
+    plan["files_to_write"][f"{mount_root}/boot/limine/limine.conf"] = bootloader.limine_conf
+    plan["files_to_write"][f"{mount_root}/usr/local/bin/limine-snapper-sync"] = bootloader.snapper_sync_script
+    plan["files_to_write"][f"{mount_root}/etc/pacman.d/hooks/95-limine-snapper-sync.hook"] = bootloader.pacman_hook
 
 
 def build_install_plan(
@@ -125,14 +358,16 @@ def build_install_plan(
     hardware: HardwareProfile | None = None,
     existing_esp_paths: list[str] | None = None,
     dry_run: bool = True,
+    local_repo_dir: Path | None = None,
 ) -> dict[str, Any]:
     mount_root = str(config.get("mount_root") or "/mnt").rstrip("/") or "/mnt"
     mode = str(config.get("mode") or "dual-boot")
-    target_disk = str(config.get("target_disk") or "")
+    target_disk = str(config.get("target_disk") or config.get("disk") or "")
     efi_partition = str(config.get("efi_partition") or "")
     root_partition = str(config.get("root_partition") or "")
     hostname = str(config.get("hostname") or "veyra")
     username = str(config.get("username") or "veyra")
+    password = str(config.get("password") or "")
     timezone = str(config.get("timezone") or "UTC")
     locale = str(config.get("locale") or "en_US.UTF-8")
     keymap = str(config.get("keymap") or "us")
@@ -143,7 +378,11 @@ def build_install_plan(
     base_packages = load_base_packages(repo_root)
     catalog = load_app_catalog(repo_root)
     selected_apps, skipped_apps = filter_opt_in_apps(requested_apps, catalog)
-    pacstrap_packages = _merge_packages(base_packages, hw.packages)
+
+    resolved_local_repo = LOCAL_REPO_DIR if local_repo_dir is None else local_repo_dir
+    has_local_repo = (resolved_local_repo / LOCAL_REPO_DB_NAME).is_file()
+    extra_pkgs = hw.packages + (("yay-bin",) if has_local_repo else ())
+    pacstrap_packages = _merge_packages(base_packages, extra_pkgs)
 
     disk_plan: DiskPlan = build_disk_plan(
         mode=mode,
@@ -154,28 +393,26 @@ def build_install_plan(
         enable_home_snapshots=enable_home_snapshots,
     )
 
-    root_uuid = _detect_root_uuid(
-        disk_plan.root_partition,
-        dry_run=dry_run,
-        override=config.get("root_uuid"),
-    )
-
     esp_paths = existing_esp_paths
     if esp_paths is None and isinstance(config.get("esp_paths"), list):
         esp_paths = [str(item) for item in config["esp_paths"]]
 
+    initial_uuid = str(config.get("root_uuid") or PLACEHOLDER_UUID)
     bootloader: BootloaderConfig = build_bootloader_config(
-        root_uuid=root_uuid,
+        root_uuid=initial_uuid,
         efi_partition=disk_plan.efi_partition,
         mount_root=mount_root,
         microcode_image=hw.microcode_image,
         kernel_params=hw.kernel_params,
-        esp_root=Path(f"{mount_root}/boot") if not dry_run and esp_paths is None else None,
-        existing_esp_paths=esp_paths,
+        esp_root=None,
+        existing_esp_paths=esp_paths if esp_paths is not None else [],
+        is_uefi=hw.is_uefi,
+        mode=disk_plan.mode,
+        target_disk=disk_plan.target_disk,
     )
 
     pacstrap_cmd = ["pacstrap", "-K", mount_root, *pacstrap_packages]
-    genfstab_cmd = ["sh", "-c", f"genfstab -U {shlex.quote(mount_root)} >> {shlex.quote(mount_root + '/etc/fstab')}"]
+    genfstab_cmd = ["genfstab", "-U", mount_root]
 
     greetd_config = render_greetd_config()
     hosts_content = (
@@ -208,24 +445,33 @@ def build_install_plan(
     chroot_commands: list[list[str]] = [
         ["arch-chroot", mount_root, "ln", "-sf", f"/usr/share/zoneinfo/{timezone}", "/etc/localtime"],
         ["arch-chroot", mount_root, "hwclock", "--systohc"],
-        ["arch-chroot", mount_root, "sed", "-i", f"s/^#\\({locale}\\)/\\1/", "/etc/locale.gen"],
         ["arch-chroot", mount_root, "locale-gen"],
+        ["arch-chroot", mount_root, "mkinitcpio", "-P"],
         ["arch-chroot", mount_root, "useradd", "-m", "-G", "wheel", "-s", "/usr/bin/fish", username],
         ["arch-chroot", mount_root, "chmod", "440", "/etc/sudoers.d/10-wheel"],
         ["arch-chroot", mount_root, "chmod", "755", "/usr/local/bin/limine-snapper-sync"],
-        ["arch-chroot", mount_root, "systemctl", "enable", *ENABLED_SERVICES],
-        ["mkdir", "-p", f"{mount_root}/opt/veyra", f"{mount_root}/usr/local/bin"],
-        ["cp", "-a", f"{repo_root}/.", f"{mount_root}/opt/veyra/"],
-        ["ln", "-sfn", "/opt/veyra/cli/veyra", f"{mount_root}/usr/local/bin/veyra"],
-        ["arch-chroot", mount_root, "su", "-", username, "-c", "veyra apply"],
+        ["arch-chroot", mount_root, "chmod", "750", "/.snapshots"],
+        ["arch-chroot", mount_root, "chown", "root:wheel", "/.snapshots"],
     ]
-
-    for app in selected_apps:
-        chroot_commands.append(
-            ["arch-chroot", mount_root, "su", "-", username, "-c", f"veyra apps install {shlex.quote(app['id'])}"]
+    if disk_plan.snapper_home_config:
+        chroot_commands.extend(
+            [
+                ["arch-chroot", mount_root, "chmod", "750", "/home/.snapshots"],
+                ["arch-chroot", mount_root, "chown", "root:wheel", "/home/.snapshots"],
+            ]
         )
 
-    return {
+    chroot_commands.extend(
+        [
+            ["arch-chroot", mount_root, "systemctl", "enable", *ENABLED_SERVICES],
+            ["mkdir", "-p", f"{mount_root}/opt/veyra", f"{mount_root}/usr/local/bin"],
+            ["cp", "-a", f"{repo_root}/.", f"{mount_root}/opt/veyra/"],
+            ["ln", "-sfn", "/opt/veyra/cli/veyra", f"{mount_root}/usr/local/bin/veyra"],
+            ["arch-chroot", mount_root, "su", "-", username, "-c", "veyra apply"],
+        ]
+    )
+
+    plan: dict[str, Any] = {
         "mount_root": mount_root,
         "hostname": hostname,
         "username": username,
@@ -239,26 +485,30 @@ def build_install_plan(
         "pacstrap_packages": pacstrap_packages,
         "pacstrap_command": pacstrap_cmd,
         "genfstab_command": genfstab_cmd,
-        "bootloader": {
-            "limine_conf": bootloader.limine_conf,
-            "snapper_sync_script": bootloader.snapper_sync_script,
-            "pacman_hook": bootloader.pacman_hook,
-            "install_commands": [list(cmd) for cmd in bootloader.install_commands],
-            "detected_os_entries": [
-                {"name": entry.name, "protocol": entry.protocol, "path": entry.path}
-                for entry in bootloader.detected_os_entries
-            ],
-        },
+        "bootloader": {},
         "files_to_write": files_to_write,
         "chroot_commands": chroot_commands,
         "enabled_services": list(ENABLED_SERVICES),
         "selected_apps": selected_apps,
         "skipped_apps": skipped_apps,
+        "_password": password,
+        "_root_uuid_override": config.get("root_uuid"),
+        "_esp_paths_override": esp_paths,
+        "_hardware_obj": hw,
+        "_local_repo_dir": str(resolved_local_repo),
+        "_has_local_repo": has_local_repo,
+        "_bootloader_deferred": not dry_run,
     }
+    _apply_bootloader_to_plan(plan, bootloader)
+    return plan
 
 
 def _serializable_plan(plan: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in plan.items() if key != "disk_plan_obj"}
+    return {
+        key: value
+        for key, value in plan.items()
+        if key != "disk_plan_obj" and not key.startswith("_")
+    }
 
 
 def format_install_plan(plan: dict[str, Any]) -> str:
@@ -276,6 +526,7 @@ def format_install_plan(plan: dict[str, Any]) -> str:
         f"Keymap     : {plan['keymap']}",
         "",
         "--- Hardware ---",
+        f"Firmware   : {'UEFI' if hw.get('is_uefi', True) else 'BIOS'}",
         f"CPU        : {hw['cpu_vendor']} ({hw['microcode_package'] or 'none'})",
         f"GPU        : {', '.join(hw['gpu_vendors']) if hw['gpu_vendors'] else 'none'}",
         f"Laptop     : {hw['is_laptop']}",
@@ -319,59 +570,409 @@ def format_install_plan(plan: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def execute_install_plan(plan: dict[str, Any], dry_run: bool = False) -> None:
+def _emit(callback: ProgressCallback | None, event: dict[str, Any]) -> None:
+    if callback is not None:
+        callback(event)
+
+
+def _emit_step(callback: ProgressCallback | None, index: int, status: str) -> None:
+    _emit(
+        callback,
+        {
+            "type": "step",
+            "index": index,
+            "total": len(INSTALL_STEPS),
+            "label": INSTALL_STEPS[index - 1],
+            "status": status,
+        },
+    )
+
+
+def _run_preflight_checks(plan: dict[str, Any]) -> None:
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        raise PermissionError("veyra-install must be run as root")
+
     disk_plan: DiskPlan = plan["disk_plan_obj"]
-    execute_disk_plan(disk_plan, dry_run=dry_run)
-    if dry_run:
+    live_disks = detect_live_boot_disks()
+    candidates = {
+        parent_disk_path(disk_plan.target_disk),
+        parent_disk_path(disk_plan.root_partition),
+    }
+    if disk_plan.format_efi:
+        candidates.add(parent_disk_path(disk_plan.efi_partition))
+    conflict = candidates & live_disks
+    if conflict:
+        raise RuntimeError(f"Refusing to install onto live boot disk: {', '.join(sorted(conflict))}")
+
+
+def _install_opt_in_apps_in_chroot(
+    mount_root: str,
+    username: str,
+    selected_apps: list[dict[str, Any]],
+    progress_cb: ProgressCallback | None = None,
+) -> None:
+    if not selected_apps:
         return
 
-    subprocess.run(plan["pacstrap_command"], check=True)
-    subprocess.run(plan["genfstab_command"], check=True)
+    pacman_apps = [app for app in selected_apps if app.get("method") == "pacman" and app.get("package")]
+    npm_apps = [app for app in selected_apps if app.get("method") == "npm" and app.get("package")]
+    aur_apps = [app for app in selected_apps if app.get("method") == "aur" and app.get("package")]
 
-    for cmd in plan["bootloader"]["install_commands"]:
-        subprocess.run(cmd, check=True)
+    pacman_conf_path = Path(mount_root) / "etc" / "pacman.conf"
+    if pacman_conf_path.is_file():
+        original = pacman_conf_path.read_text(encoding="utf-8")
+        updated = enable_multilib_in_pacman_conf(original)
+        if updated != original:
+            pacman_conf_path.write_text(updated, encoding="utf-8")
+        sync_proc = subprocess.run(
+            ["arch-chroot", mount_root, "pacman", "-Sy", "--noconfirm"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if sync_proc.returncode != 0:
+            _emit(
+                progress_cb,
+                {
+                    "type": "warn",
+                    "message": f"pacman database sync failed: {(sync_proc.stderr or sync_proc.stdout).strip()}",
+                },
+            )
 
-    for file_path, content in plan["files_to_write"].items():
-        target = Path(file_path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+    for app in pacman_apps:
+        pkg = str(app["package"])
+        _emit(progress_cb, {"type": "log", "line": f"Installing {app['name']} ({pkg}) via pacman..."})
+        proc = subprocess.run(
+            ["arch-chroot", mount_root, "pacman", "-S", "--needed", "--noconfirm", pkg],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            _emit(
+                progress_cb,
+                {
+                    "type": "warn",
+                    "message": f"Failed to install {app['name']} ({pkg}): {(proc.stderr or proc.stdout).strip()}",
+                },
+            )
 
-    for cmd in plan["chroot_commands"]:
-        subprocess.run(cmd, check=True)
+    if npm_apps:
+        _emit(progress_cb, {"type": "log", "line": "Ensuring nodejs and npm are installed..."})
+        node_proc = subprocess.run(
+            ["arch-chroot", mount_root, "pacman", "-S", "--needed", "--noconfirm", "nodejs", "npm"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if node_proc.returncode != 0:
+            _emit(
+                progress_cb,
+                {
+                    "type": "warn",
+                    "message": f"Failed to install nodejs/npm: {(node_proc.stderr or node_proc.stdout).strip()}",
+                },
+            )
+        else:
+            for app in npm_apps:
+                pkg = str(app["package"])
+                _emit(progress_cb, {"type": "log", "line": f"Installing {app['name']} ({pkg}) via npm..."})
+                proc = subprocess.run(
+                    ["arch-chroot", mount_root, "npm", "install", "-g", pkg],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    _emit(
+                        progress_cb,
+                        {
+                            "type": "warn",
+                            "message": f"Failed to install {app['name']} ({pkg}): {(proc.stderr or proc.stdout).strip()}",
+                        },
+                    )
+
+    if aur_apps:
+        yay_bin = Path(mount_root) / "usr" / "bin" / "yay"
+        if not yay_bin.is_file():
+            _emit(
+                progress_cb,
+                {
+                    "type": "warn",
+                    "message": "yay is not installed in target system; skipping AUR opt-in apps.",
+                },
+            )
+            return
+
+        nopasswd_path = Path(mount_root) / "etc" / "sudoers.d" / "99-veyra-install-nopasswd"
+        try:
+            nopasswd_path.parent.mkdir(parents=True, exist_ok=True)
+            nopasswd_path.write_text(f"{username} ALL=(ALL:ALL) NOPASSWD: ALL\n", encoding="utf-8")
+            os.chmod(nopasswd_path, 0o440)
+            for app in aur_apps:
+                pkg = str(app["package"])
+                _emit(progress_cb, {"type": "log", "line": f"Installing {app['name']} ({pkg}) via yay..."})
+                proc = subprocess.run(
+                    [
+                        "arch-chroot",
+                        mount_root,
+                        "su",
+                        "-",
+                        username,
+                        "-c",
+                        f"yay -S --needed --noconfirm {shlex.quote(pkg)}",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    _emit(
+                        progress_cb,
+                        {
+                            "type": "warn",
+                            "message": f"Failed to install {app['name']} ({pkg}): {(proc.stderr or proc.stdout).strip()}",
+                        },
+                    )
+        finally:
+            if nopasswd_path.exists():
+                if os.name == "nt":
+                    os.chmod(nopasswd_path, 0o600)
+                nopasswd_path.unlink()
+
+
+def execute_install_plan(
+    plan: dict[str, Any],
+    dry_run: bool = False,
+    progress_cb: ProgressCallback | None = None,
+) -> None:
+    disk_plan: DiskPlan = plan["disk_plan_obj"]
+    mount_root = plan["mount_root"]
+
+    if dry_run:
+        for idx in range(1, len(INSTALL_STEPS) + 1):
+            _emit_step(progress_cb, idx, "running")
+            _emit(progress_cb, {"type": "log", "line": f"[dry-run] {INSTALL_STEPS[idx - 1]}"})
+            _emit_step(progress_cb, idx, "done")
+        _emit(progress_cb, {"type": "done", "message": "Installation complete"})
+        return
+
+    _run_preflight_checks(plan)
+    mounted = False
+
+    try:
+        _emit_step(progress_cb, 1, "running")
+        execute_disk_plan(disk_plan, dry_run=False)
+        mounted = True
+
+        hw: HardwareProfile = plan["_hardware_obj"]
+        real_uuid = _detect_root_uuid(
+            disk_plan.root_partition,
+            dry_run=False,
+            override=plan.get("_root_uuid_override"),
+        )
+        esp_paths_override = plan.get("_esp_paths_override")
+        bootloader = build_bootloader_config(
+            root_uuid=real_uuid,
+            efi_partition=disk_plan.efi_partition,
+            mount_root=mount_root,
+            microcode_image=hw.microcode_image,
+            kernel_params=hw.kernel_params,
+            esp_root=Path(f"{mount_root}/boot") if esp_paths_override is None else None,
+            existing_esp_paths=esp_paths_override,
+            is_uefi=hw.is_uefi,
+            mode=disk_plan.mode,
+            target_disk=disk_plan.target_disk,
+        )
+        _apply_bootloader_to_plan(plan, bootloader)
+        _emit(progress_cb, {"type": "log", "line": f"Detected root Btrfs UUID: {real_uuid}"})
+        _emit_step(progress_cb, 1, "done")
+
+        _emit_step(progress_cb, 2, "running")
+        local_repo_dir = Path(plan.get("_local_repo_dir") or str(LOCAL_REPO_DIR))
+        local_repo_db = local_repo_dir / LOCAL_REPO_DB_NAME
+        temp_pacman_conf: Path | None = None
+        try:
+            pacstrap_cmd = list(plan["pacstrap_command"])
+            if local_repo_db.is_file():
+                host_conf = Path("/etc/pacman.conf")
+                base_text = host_conf.read_text(encoding="utf-8") if host_conf.is_file() else ""
+                conf_text = build_pacstrap_pacman_conf(base_text, repo_dir=local_repo_dir)
+                with tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False, encoding="utf-8") as tmp:
+                    tmp.write(conf_text)
+                    temp_pacman_conf = Path(tmp.name)
+                pacstrap_cmd = ["pacstrap", "-K", "-C", str(temp_pacman_conf), mount_root, *plan["pacstrap_packages"]]
+            subprocess.run(pacstrap_cmd, check=True)
+        finally:
+            if temp_pacman_conf is not None and temp_pacman_conf.exists():
+                temp_pacman_conf.unlink()
+        _emit_step(progress_cb, 2, "done")
+
+        _emit_step(progress_cb, 3, "running")
+        fstab_proc = subprocess.run(
+            plan["genfstab_command"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        fstab_path = Path(mount_root) / "etc" / "fstab"
+        fstab_path.parent.mkdir(parents=True, exist_ok=True)
+        cleaned_fstab = strip_fstab_subvolid(fstab_proc.stdout)
+        with fstab_path.open("a", encoding="utf-8") as handle:
+            handle.write(cleaned_fstab)
+        _emit_step(progress_cb, 3, "done")
+
+        _emit_step(progress_cb, 4, "running")
+        for file_path, content in plan["files_to_write"].items():
+            target = Path(file_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+
+        locale_gen_path = Path(mount_root) / "etc" / "locale.gen"
+        locale_gen_text = locale_gen_path.read_text(encoding="utf-8") if locale_gen_path.is_file() else ""
+        locale_gen_path.parent.mkdir(parents=True, exist_ok=True)
+        locale_gen_path.write_text(enable_locale_in_gen(locale_gen_text, plan["locale"]), encoding="utf-8")
+
+        if "nvidia" in hw.gpu_vendors:
+            mkinitcpio_path = Path(mount_root) / "etc" / "mkinitcpio.conf"
+            if mkinitcpio_path.is_file():
+                mk_text = mkinitcpio_path.read_text(encoding="utf-8")
+                mkinitcpio_path.write_text(add_mkinitcpio_modules(mk_text, NVIDIA_KMS_MODULES), encoding="utf-8")
+        _emit_step(progress_cb, 4, "done")
+
+        _emit_step(progress_cb, 5, "running")
+        for cmd in plan["bootloader"]["install_commands"]:
+            subprocess.run(cmd, check=True)
+        _emit_step(progress_cb, 5, "done")
+
+        _emit_step(progress_cb, 6, "running")
+        password = str(plan.get("_password") or "")
+        for cmd in plan["chroot_commands"]:
+            if len(cmd) >= 4 and cmd[2] == "hwclock":
+                subprocess.run(cmd, check=False)
+                continue
+            subprocess.run(cmd, check=True)
+            if len(cmd) >= 3 and cmd[2] == "useradd" and password:
+                set_chroot_passwords(mount_root, plan["username"], password)
+        _emit_step(progress_cb, 6, "done")
+
+        _emit_step(progress_cb, 7, "running")
+        _install_opt_in_apps_in_chroot(
+            mount_root=mount_root,
+            username=plan["username"],
+            selected_apps=plan["selected_apps"],
+            progress_cb=progress_cb,
+        )
+        _emit_step(progress_cb, 7, "done")
+
+        _emit_step(progress_cb, 8, "running")
+        _emit_step(progress_cb, 8, "done")
+        _emit(progress_cb, {"type": "done", "message": "Installation complete"})
+    finally:
+        if mounted:
+            subprocess.run(["umount", "-R", mount_root], check=False)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="veyra-install", description="Veyra Linux TUI installer")
+    parser = argparse.ArgumentParser(prog="veyra-install", description="Veyra Linux installer")
     parser.add_argument("--config", type=Path, default=None, help="Path to JSON install plan")
+    parser.add_argument("--apply-config", type=Path, default=None, help="Apply install config JSON")
     parser.add_argument("--dry-run", action="store_true", help="Print install plan without modifying disks")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit install plan as JSON")
+    parser.add_argument("--json-progress", action="store_true", help="Emit newline-delimited JSON progress events")
+    parser.add_argument("--probe-json", action="store_true", help="Probe hardware, disks, network, and apps as JSON")
+    parser.add_argument("--wifi-scan", action="store_true", help="Scan Wi-Fi networks as JSON")
+    parser.add_argument("--wifi-connect", type=str, default=None, help="Connect to a Wi-Fi SSID and output JSON")
+    parser.add_argument("--wifi-password", type=str, default="", help="Password for --wifi-connect")
+    parser.add_argument("--wifi-password-stdin", action="store_true", help="Read Wi-Fi password from stdin")
+    parser.add_argument("--tui", action="store_true", help="Launch interactive TUI installer")
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT_DEFAULT, help="Path to Veyra repository root")
     return parser.parse_args(argv)
+
+
+def _json_progress_emitter(event: dict[str, Any]) -> None:
+    print(json.dumps(event), flush=True)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     repo_root = args.repo_root.resolve()
 
-    if args.config is not None:
-        config = json.loads(args.config.read_text(encoding="utf-8"))
-    else:
-        catalog = load_app_catalog(repo_root)
-        config = run_tui_wizard(catalog=catalog, dry_run=args.dry_run)
-        if config is None:
+    if args.probe_json:
+        payload = build_probe_payload(repo_root=repo_root)
+        print(json.dumps(payload))
+        return 0
+
+    if args.wifi_scan:
+        print(json.dumps(scan_wifi()))
+        return 0
+
+    if args.wifi_connect is not None:
+        password = args.wifi_password
+        if args.wifi_password_stdin:
+            password = sys.stdin.readline().rstrip("\r\n")
+        result = connect_wifi(args.wifi_connect, password)
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
+
+    config_path = args.apply_config or args.config
+    if config_path is not None:
+        try:
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+            plan = build_install_plan(config=config, repo_root=repo_root, dry_run=args.dry_run)
+        except Exception as exc:
+            if args.json_progress:
+                _json_progress_emitter({"type": "error", "message": str(exc)})
+                return 1
+            raise
+
+        if args.json_progress:
+            try:
+                execute_install_plan(plan, dry_run=args.dry_run, progress_cb=_json_progress_emitter)
+                return 0
+            except Exception as exc:
+                _json_progress_emitter({"type": "error", "message": str(exc)})
+                return 1
+
+        if args.dry_run:
+            if args.as_json:
+                print(json.dumps(_serializable_plan(plan), indent=2))
+            else:
+                print(format_install_plan(plan), end="")
             return 0
 
-    plan = build_install_plan(config=config, repo_root=repo_root, dry_run=args.dry_run)
+        execute_install_plan(plan, dry_run=False)
+        print("Veyra Linux installation complete. Reboot to enter Limine.")
+        return 0
 
+    catalog = load_app_catalog(repo_root)
     if args.dry_run:
+        config = run_tui_wizard(catalog=catalog, dry_run=True)
+        if config is None:
+            return 0
+        plan = build_install_plan(config=config, repo_root=repo_root, dry_run=True)
         if args.as_json:
             print(json.dumps(_serializable_plan(plan), indent=2))
         else:
             print(format_install_plan(plan), end="")
         return 0
 
-    execute_install_plan(plan, dry_run=False)
-    print("Veyra Linux installation complete. Reboot to enter Limine.")
+    executed_in_tui = False
+
+    def _tui_runner(cfg: dict[str, Any], on_event: ProgressCallback) -> None:
+        nonlocal executed_in_tui
+        plan_obj = build_install_plan(config=cfg, repo_root=repo_root, dry_run=False)
+        execute_install_plan(plan_obj, dry_run=False, progress_cb=on_event)
+        executed_in_tui = True
+
+    config = run_tui_wizard(catalog=catalog, dry_run=False, install_runner=_tui_runner)
+    if config is None:
+        return 0
+
+    if not executed_in_tui:
+        plan = build_install_plan(config=config, repo_root=repo_root, dry_run=False)
+        execute_install_plan(plan, dry_run=False)
+        print("Veyra Linux installation complete. Reboot to enter Limine.")
     return 0
 
 

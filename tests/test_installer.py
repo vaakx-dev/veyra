@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -17,9 +18,22 @@ from installer.bootloader import (
     generate_limine_conf,
     generate_limine_snapper_sync_script,
 )
-from installer.disk import BTRFS_MOUNT_OPTS, build_disk_plan
-from installer.hardware import detect_hardware
-from installer.veyra_install import load_base_packages
+from installer.disk import BTRFS_MOUNT_OPTS, build_disk_plan, list_candidate_disks
+from installer.hardware import NVIDIA_KMS_MODULES, detect_hardware
+from installer.network import probe_network, scan_wifi
+from installer.tui import run_tui_wizard
+from installer.veyra_install import (
+    add_mkinitcpio_modules,
+    build_install_plan,
+    build_pacstrap_pacman_conf,
+    enable_locale_in_gen,
+    enable_multilib_in_pacman_conf,
+    execute_install_plan,
+    load_app_catalog,
+    load_base_packages,
+    set_chroot_passwords,
+    strip_fstab_subvolid,
+)
 
 
 class TestHardwareDetection(unittest.TestCase):
@@ -34,6 +48,7 @@ class TestHardwareDetection(unittest.TestCase):
             lspci_text=lspci,
             power_supply_entries=["AC", "BAT0"],
             backlight_entries=["amdgpu_bl0"],
+            is_uefi=True,
         )
         self.assertEqual(hw.cpu_vendor, "amd")
         self.assertEqual(hw.microcode_package, "amd-ucode")
@@ -42,11 +57,13 @@ class TestHardwareDetection(unittest.TestCase):
         self.assertTrue(hw.is_laptop)
         self.assertTrue(hw.has_battery)
         self.assertTrue(hw.has_backlight)
+        self.assertTrue(hw.is_uefi)
         for pkg in (
             "amd-ucode",
             "mesa",
             "vulkan-radeon",
             "libva-mesa-driver",
+            "linux-headers",
             "nvidia-dkms",
             "nvidia-utils",
             "egl-wayland",
@@ -68,6 +85,7 @@ class TestHardwareDetection(unittest.TestCase):
             lspci_text=lspci,
             power_supply_entries=[],
             backlight_entries=[],
+            is_uefi=True,
         )
         self.assertEqual(hw.cpu_vendor, "intel")
         self.assertEqual(hw.microcode_package, "intel-ucode")
@@ -78,6 +96,7 @@ class TestHardwareDetection(unittest.TestCase):
             self.assertIn(pkg, hw.packages)
         self.assertNotIn("brightnessctl", hw.packages)
         self.assertNotIn("nvidia-dkms", hw.packages)
+        self.assertNotIn("linux-headers", hw.packages)
         self.assertEqual(hw.env_vars, {})
 
     def test_amd_desktop(self) -> None:
@@ -88,17 +107,19 @@ class TestHardwareDetection(unittest.TestCase):
             lspci_text=lspci,
             power_supply_entries=[],
             backlight_entries=[],
+            is_uefi=False,
         )
         self.assertEqual(hw.cpu_vendor, "amd")
         self.assertEqual(hw.gpu_vendors, ("amd",))
         self.assertFalse(hw.is_laptop)
+        self.assertFalse(hw.is_uefi)
         for pkg in ("amd-ucode", "mesa", "vulkan-radeon", "libva-mesa-driver"):
             self.assertIn(pkg, hw.packages)
         self.assertNotIn("brightnessctl", hw.packages)
 
 
 class TestDiskPlanner(unittest.TestCase):
-    def test_dual_boot_plan_preserves_esp_and_creates_subvolumes(self) -> None:
+    def test_dual_boot_plan_preserves_esp_and_mounts_home_before_home_snapshots(self) -> None:
         plan = build_disk_plan(
             mode="dual-boot",
             efi_partition="/dev/nvme0n1p1",
@@ -115,6 +136,17 @@ class TestDiskPlanner(unittest.TestCase):
         for subvol in ("@", "@home", "@snapshots", "@log", "@pkg", "@home_snapshots"):
             self.assertIn(f"btrfs subvolume create /mnt/{subvol}", joined)
             self.assertIn(f"{BTRFS_MOUNT_OPTS},subvol={subvol}", joined)
+
+        mount_home_idx = rendered.index(
+            f"mount -o {BTRFS_MOUNT_OPTS},subvol=@home /dev/nvme0n1p5 /mnt/home"
+        )
+        mkdir_home_snap_idx = rendered.index("mkdir -p /mnt/home/.snapshots")
+        mount_home_snap_idx = rendered.index(
+            f"mount -o {BTRFS_MOUNT_OPTS},subvol=@home_snapshots /dev/nvme0n1p5 /mnt/home/.snapshots"
+        )
+        self.assertLess(mount_home_idx, mkdir_home_snap_idx)
+        self.assertLess(mkdir_home_snap_idx, mount_home_snap_idx)
+
         self.assertIn("mount /dev/nvme0n1p1 /mnt/boot", joined)
         self.assertIn('SUBVOLUME="/"', plan.snapper_config)
         self.assertIn('FSTYPE="btrfs"', plan.snapper_config)
@@ -136,17 +168,23 @@ class TestDiskPlanner(unittest.TestCase):
         self.assertNotIn("@home_snapshots", joined)
         self.assertIsNone(plan.snapper_home_config)
 
-    def test_full_disk_plan_creates_gpt_esp_and_btrfs(self) -> None:
+    def test_full_disk_plan_creates_gpt_esp_settle_and_btrfs(self) -> None:
         plan = build_disk_plan(mode="full-disk", target_disk="/dev/nvme0n1")
         self.assertEqual(plan.mode, "full-disk")
         self.assertTrue(plan.format_efi)
         self.assertEqual(plan.efi_partition, "/dev/nvme0n1p1")
         self.assertEqual(plan.root_partition, "/dev/nvme0n1p2")
-        joined = "\n".join(plan.formatted_commands())
+        rendered = plan.formatted_commands()
+        joined = "\n".join(rendered)
         self.assertIn("sgdisk --zap-all /dev/nvme0n1", joined)
         self.assertIn("1:0:+1G", joined)
-        self.assertIn("mkfs.fat -F 32 -n VEYRA_EFI /dev/nvme0n1p1", joined)
-        self.assertIn("mkfs.btrfs -f -L VEYRA_ROOT /dev/nvme0n1p2", joined)
+        partprobe_idx = rendered.index("partprobe /dev/nvme0n1")
+        settle_idx = rendered.index("udevadm settle")
+        mkfs_fat_idx = rendered.index("mkfs.fat -F 32 -n VEYRA_EFI /dev/nvme0n1p1")
+        mkfs_btrfs_idx = rendered.index("mkfs.btrfs -f -L VEYRA_ROOT /dev/nvme0n1p2")
+        self.assertLess(partprobe_idx, settle_idx)
+        self.assertLess(settle_idx, mkfs_fat_idx)
+        self.assertLess(mkfs_fat_idx, mkfs_btrfs_idx)
         for subvol in ("@", "@home", "@snapshots", "@log", "@pkg"):
             self.assertIn(f"btrfs subvolume create /mnt/{subvol}", joined)
 
@@ -158,9 +196,66 @@ class TestDiskPlanner(unittest.TestCase):
                 root_partition="/dev/nvme0n1p1",
             )
 
+    def test_candidate_disks_excludes_live_usb_disk(self) -> None:
+        lsblk_payload = {
+            "blockdevices": [
+                {
+                    "name": "sda",
+                    "path": "/dev/sda",
+                    "size": "16G",
+                    "type": "disk",
+                    "model": "SanDisk Ultra",
+                    "tran": "usb",
+                    "children": [
+                        {
+                            "name": "sda1",
+                            "path": "/dev/sda1",
+                            "size": "4G",
+                            "type": "part",
+                            "fstype": "iso9660",
+                            "mountpoint": "/run/archiso/bootmnt",
+                            "label": "VEYRA_ISO",
+                        }
+                    ],
+                },
+                {
+                    "name": "nvme0n1",
+                    "path": "/dev/nvme0n1",
+                    "size": "512G",
+                    "type": "disk",
+                    "model": "Samsung 990 Pro",
+                    "tran": "nvme",
+                    "children": [
+                        {
+                            "name": "nvme0n1p1",
+                            "path": "/dev/nvme0n1p1",
+                            "size": "1G",
+                            "type": "part",
+                            "fstype": "vfat",
+                            "label": "EFI",
+                        }
+                    ],
+                },
+                {
+                    "name": "loop0",
+                    "path": "/dev/loop0",
+                    "size": "1G",
+                    "type": "loop",
+                },
+            ]
+        }
+        candidates = list_candidate_disks(
+            lsblk_json=json.dumps(lsblk_payload),
+            mounts_text="/dev/sda1 /run/archiso/bootmnt iso9660 ro 0 0\n",
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["path"], "/dev/nvme0n1")
+        self.assertEqual(candidates[0]["transport"], "nvme")
+        self.assertEqual(candidates[0]["partitions"][0]["path"], "/dev/nvme0n1p1")
+
 
 class TestBootloader(unittest.TestCase):
-    def test_limine_conf_with_windows_dual_boot_and_snapshots(self) -> None:
+    def test_limine_conf_with_windows_dual_boot_without_bogus_snapshot(self) -> None:
         entries = detect_esp_bootloaders(
             existing_paths=["EFI/Microsoft/Boot/bootmgfw.efi", "EFI/BOOT/BOOTX64.EFI"]
         )
@@ -172,7 +267,6 @@ class TestBootloader(unittest.TestCase):
             microcode_image="amd-ucode.img",
             kernel_params=("nvidia-drm.modeset=1",),
             other_entries=entries,
-            include_snapshot_template=True,
         )
         self.assertIn("/Veyra Linux", conf)
         self.assertIn("module_path: boot():/amd-ucode.img", conf)
@@ -181,21 +275,51 @@ class TestBootloader(unittest.TestCase):
             "cmdline: root=UUID=11111111-2222-3333-4444-555555555555 rootflags=subvol=@ rw quiet nvidia-drm.modeset=1",
             conf,
         )
-        self.assertIn("/Veyra Linux (Snapshots)", conf)
-        self.assertIn("rootflags=subvol=@snapshots/1/snapshot rw", conf)
+        self.assertNotIn("Rollback Template", conf)
+        self.assertNotIn("/Veyra Linux (Snapshots)", conf)
         self.assertIn("/Windows Boot Manager", conf)
         self.assertIn("protocol: efi_chainload", conf)
         self.assertIn("image_path: boot():/EFI/Microsoft/Boot/bootmgfw.efi", conf)
 
-    def test_limine_conf_without_windows_and_snapper_sync_script(self) -> None:
-        boot = build_bootloader_config(
+    def test_uefi_full_disk_copies_fallback_and_bios_uses_bios_install(self) -> None:
+        uefi_full = build_bootloader_config(
             root_uuid="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-            efi_partition="/dev/sda1",
+            efi_partition="/dev/nvme0n1p1",
             microcode_image="intel-ucode.img",
             existing_esp_paths=[],
+            is_uefi=True,
+            mode="full-disk",
+            target_disk="/dev/nvme0n1",
         )
-        self.assertNotIn("Windows Boot Manager", boot.limine_conf)
-        self.assertIn("module_path: boot():/intel-ucode.img", boot.limine_conf)
+        joined_full = "\n".join(" ".join(cmd) for cmd in uefi_full.install_commands)
+        self.assertIn("/mnt/boot/EFI/limine/BOOTX64.EFI", joined_full)
+        self.assertIn("/mnt/boot/EFI/BOOT/BOOTX64.EFI", joined_full)
+        self.assertIn("efibootmgr --create --disk /dev/nvme0n1 --part 1", joined_full)
+        self.assertNotIn("Rollback Template", uefi_full.limine_conf)
+
+        uefi_dual = build_bootloader_config(
+            root_uuid="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            efi_partition="/dev/sda1",
+            existing_esp_paths=[],
+            is_uefi=True,
+            mode="dual-boot",
+        )
+        joined_dual = "\n".join(" ".join(cmd) for cmd in uefi_dual.install_commands)
+        self.assertNotIn("/mnt/boot/EFI/BOOT/BOOTX64.EFI", joined_dual)
+
+        bios_cfg = build_bootloader_config(
+            root_uuid="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            efi_partition="/dev/sda1",
+            existing_esp_paths=[],
+            is_uefi=False,
+            mode="full-disk",
+            target_disk="/dev/sda",
+        )
+        joined_bios = "\n".join(" ".join(cmd) for cmd in bios_cfg.install_commands)
+        self.assertIn("limine-bios.sys", joined_bios)
+        self.assertIn("limine bios-install /dev/sda", joined_bios)
+        self.assertNotIn("efibootmgr", joined_bios)
+
         sync = generate_limine_snapper_sync_script(
             root_uuid="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
             microcode_image="intel-ucode.img",
@@ -203,7 +327,72 @@ class TestBootloader(unittest.TestCase):
         self.assertTrue(sync.startswith("#!/usr/bin/env bash\n"))
         self.assertIn("/boot/limine/limine.conf", sync)
         self.assertIn("subvol=@snapshots/%s/snapshot", sync)
-        self.assertIn("limine-snapper-sync", boot.pacman_hook)
+        self.assertIn("limine-snapper-sync", uefi_full.pacman_hook)
+
+
+class TestInstallerHelpers(unittest.TestCase):
+    def test_base_packages_includes_sudo(self) -> None:
+        base_packages = load_base_packages(REPO_ROOT)
+        self.assertIn("sudo", base_packages)
+
+    def test_strip_fstab_subvolid(self) -> None:
+        raw = (
+            "UUID=1234 / btrfs rw,noatime,compress=zstd:1,subvolid=256,subvol=/@ 0 0\n"
+            "UUID=1234 /home btrfs rw,noatime,subvol=/@home,subvolid=257 0 0\n"
+        )
+        cleaned = strip_fstab_subvolid(raw)
+        self.assertNotIn("subvolid=", cleaned)
+        self.assertIn("compress=zstd:1,subvol=/@", cleaned)
+        self.assertIn("subvol=/@home 0 0", cleaned)
+
+    def test_enable_locale_in_gen(self) -> None:
+        text = "#de_DE.UTF-8 UTF-8\n#en_US.UTF-8 UTF-8\n"
+        updated = enable_locale_in_gen(text, "en_US.UTF-8")
+        self.assertIn("\nen_US.UTF-8 UTF-8\n", updated)
+        self.assertIn("#de_DE.UTF-8 UTF-8", updated)
+        added = enable_locale_in_gen("#de_DE.UTF-8 UTF-8\n", "fr_FR.UTF-8")
+        self.assertIn("fr_FR.UTF-8 UTF-8\n", added)
+
+    def test_enable_multilib_in_pacman_conf(self) -> None:
+        conf = "[extra]\nInclude = /etc/pacman.d/mirrorlist\n\n#[multilib]\n#Include = /etc/pacman.d/mirrorlist\n"
+        updated = enable_multilib_in_pacman_conf(conf)
+        self.assertIn("\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n", updated)
+
+    def test_add_mkinitcpio_modules(self) -> None:
+        text = "MODULES=(btrfs)\nHOOKS=(base udev autodetect)\n"
+        updated = add_mkinitcpio_modules(text, NVIDIA_KMS_MODULES)
+        self.assertIn("MODULES=(btrfs nvidia nvidia_modeset nvidia_uvm nvidia_drm)", updated)
+
+    def test_build_pacstrap_pacman_conf(self) -> None:
+        conf = build_pacstrap_pacman_conf("[options]\nArchitecture = auto\n", Path("/opt/veyra/repo"))
+        self.assertIn("[veyra-local]", conf)
+        self.assertIn("Server = file:///opt/veyra/repo", conf)
+
+    def test_set_chroot_passwords_uses_stdin_not_argv(self) -> None:
+        with mock.patch("installer.veyra_install.subprocess.run") as run_mock:
+            set_chroot_passwords("/mnt", "alex", "s3cr3t!")
+        run_mock.assert_called_once()
+        args, kwargs = run_mock.call_args
+        self.assertEqual(args[0], ["arch-chroot", "/mnt", "chpasswd"])
+        self.assertNotIn("s3cr3t!", " ".join(args[0]))
+        self.assertEqual(kwargs.get("input"), "alex:s3cr3t!\nroot:s3cr3t!\n")
+        self.assertTrue(kwargs.get("text"))
+        self.assertTrue(kwargs.get("check"))
+
+    def test_network_probe_and_wifi_scan_parsing(self) -> None:
+        net = probe_network("wifi:connected:Home\\:5G\nethernet:disconnected:\n")
+        self.assertEqual(net, {"online": True, "type": "wifi", "active_name": "Home:5G"})
+        scan = scan_wifi(
+            "Office\\:Net:70:WPA2:no\n"
+            "Office\\:Net:85:WPA2:no\n"
+            "Home\\:5G:62:WPA2 WPA3:yes\n"
+            ":40:WPA2:no\n"
+        )
+        self.assertEqual(len(scan["networks"]), 2)
+        self.assertEqual(scan["networks"][0]["ssid"], "Home:5G")
+        self.assertTrue(scan["networks"][0]["active"])
+        self.assertEqual(scan["networks"][1]["ssid"], "Office:Net")
+        self.assertEqual(scan["networks"][1]["signal"], 85)
 
 
 class TestInstallerEndToEnd(unittest.TestCase):
@@ -214,6 +403,7 @@ class TestInstallerEndToEnd(unittest.TestCase):
             "root_partition": "/dev/nvme0n1p5",
             "hostname": "veyra-box",
             "username": "sam",
+            "password": "hidden-password",
             "timezone": "UTC",
             "locale": "en_US.UTF-8",
             "keymap": "us",
@@ -228,6 +418,7 @@ class TestInstallerEndToEnd(unittest.TestCase):
                 ),
                 "power_supply": ["BAT0"],
                 "backlight": ["amdgpu_bl0"],
+                "is_uefi": True,
             },
         }
         installer_script = REPO_ROOT / "installer" / "veyra_install.py"
@@ -247,6 +438,7 @@ class TestInstallerEndToEnd(unittest.TestCase):
             self.assertIn("Veyra Install Plan", text_proc.stdout)
             self.assertIn("Windows Boot Manager", text_proc.stdout)
             self.assertIn("magpie (unavailable placeholder)", text_proc.stdout)
+            self.assertNotIn("hidden-password", text_proc.stdout)
 
             json_proc = subprocess.run(
                 [
@@ -262,11 +454,12 @@ class TestInstallerEndToEnd(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(json_proc.returncode, 0, msg=json_proc.stderr)
+            self.assertNotIn("hidden-password", json_proc.stdout)
             plan = json.loads(json_proc.stdout)
 
         for pkg in base_packages:
             self.assertIn(pkg, plan["pacstrap_packages"])
-        for hw_pkg in ("amd-ucode", "nvidia-dkms", "vulkan-radeon", "brightnessctl"):
+        for hw_pkg in ("amd-ucode", "linux-headers", "nvidia-dkms", "vulkan-radeon", "brightnessctl"):
             self.assertIn(hw_pkg, plan["pacstrap_packages"])
 
         selected_ids = [app["id"] for app in plan["selected_apps"]]
@@ -291,6 +484,209 @@ class TestInstallerEndToEnd(unittest.TestCase):
         )
         self.assertIn("Windows Boot Manager", plan["bootloader"]["limine_conf"])
         self.assertIn("rootflags=subvol=@ rw", plan["bootloader"]["limine_conf"])
+        self.assertNotIn("Rollback Template", plan["bootloader"]["limine_conf"])
+
+    def test_probe_json_and_apply_config_dry_run_progress(self) -> None:
+        installer_script = REPO_ROOT / "installer" / "veyra_install.py"
+        probe_proc = subprocess.run(
+            [sys.executable, str(installer_script), "--probe-json"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(probe_proc.returncode, 0, msg=probe_proc.stderr)
+        probe = json.loads(probe_proc.stdout)
+        for key in ("hardware", "disks", "network", "timezones", "keymaps", "apps"):
+            self.assertIn(key, probe)
+        self.assertIn("is_uefi", probe["hardware"])
+        self.assertIn("UTC", probe["timezones"])
+        self.assertIn("us", probe["keymaps"])
+        self.assertTrue(any(app["id"] == "claude-code" and app["source"] == "npm" for app in probe["apps"]))
+
+        cfg = {
+            "mode": "full-disk",
+            "disk": "/dev/nvme0n1",
+            "hostname": "veyra-test",
+            "username": "casey",
+            "password": "pw",
+            "timezone": "UTC",
+            "locale": "en_US.UTF-8",
+            "keymap": "us",
+            "apps": ["helix"],
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = Path(tmpdir) / "apply.json"
+            cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(installer_script),
+                    "--apply-config",
+                    str(cfg_path),
+                    "--dry-run",
+                    "--json-progress",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+            step_running = [e for e in events if e["type"] == "step" and e["status"] == "running"]
+            step_done = [e for e in events if e["type"] == "step" and e["status"] == "done"]
+            self.assertEqual(len(step_running), 8)
+            self.assertEqual(len(step_done), 8)
+            self.assertEqual(events[-1]["type"], "done")
+
+    def test_execute_install_defers_uuid_esp_and_cleans_up(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mount_root = Path(tmpdir) / "mnt"
+            (mount_root / "boot" / "EFI" / "Microsoft" / "Boot").mkdir(parents=True)
+            (mount_root / "boot" / "EFI" / "Microsoft" / "Boot" / "bootmgfw.efi").write_bytes(b"efi")
+            (mount_root / "etc").mkdir(parents=True)
+            (mount_root / "etc" / "locale.gen").write_text("#en_US.UTF-8 UTF-8\n", encoding="utf-8")
+            (mount_root / "etc" / "mkinitcpio.conf").write_text("MODULES=()\n", encoding="utf-8")
+            (mount_root / "etc" / "pacman.conf").write_text(
+                "#[multilib]\n#Include = /etc/pacman.d/mirrorlist\n",
+                encoding="utf-8",
+            )
+            (mount_root / "usr" / "bin").mkdir(parents=True)
+            (mount_root / "usr" / "bin" / "yay").write_text("#!/bin/sh\n", encoding="utf-8")
+
+            local_repo = Path(tmpdir) / "repo"
+            local_repo.mkdir()
+            (local_repo / "veyra-local.db.tar.gz").write_bytes(b"db")
+
+            config = {
+                "mode": "dual-boot",
+                "efi_partition": "/dev/nvme0n1p1",
+                "root_partition": "/dev/nvme0n1p5",
+                "mount_root": str(mount_root),
+                "hostname": "veyra-hw",
+                "username": "jordan",
+                "password": "top-secret-password",
+                "timezone": "UTC",
+                "locale": "en_US.UTF-8",
+                "keymap": "us",
+                "apps": ["helix", "claude-code", "vscode"],
+                "hardware_probe": {
+                    "cpuinfo": "vendor_id : AuthenticAMD\n",
+                    "lspci": "01:00.0 VGA compatible controller: NVIDIA Corporation RTX 4070\n",
+                    "power_supply": [],
+                    "backlight": [],
+                    "is_uefi": True,
+                },
+            }
+
+            plan = build_install_plan(
+                config=config,
+                repo_root=REPO_ROOT,
+                dry_run=False,
+                local_repo_dir=local_repo,
+            )
+            self.assertIn("yay-bin", plan["pacstrap_packages"])
+
+            recorded: list[tuple[list[str], dict[str, object]]] = []
+            events: list[dict[str, object]] = []
+
+            def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+                recorded.append((list(cmd), dict(kwargs)))
+                if cmd and cmd[0] == "blkid":
+                    return subprocess.CompletedProcess(cmd, 0, stdout="12345678-aaaa-bbbb-cccc-1234567890ab\n", stderr="")
+                if cmd and cmd[0] == "genfstab":
+                    return subprocess.CompletedProcess(
+                        cmd,
+                        0,
+                        stdout="UUID=12345678-aaaa-bbbb-cccc-1234567890ab / btrfs rw,subvolid=256,subvol=/@ 0 0\n",
+                        stderr="",
+                    )
+                if "yay" in " ".join(cmd):
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="aur timeout")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with (
+                mock.patch("installer.veyra_install._run_preflight_checks"),
+                mock.patch("installer.disk.subprocess.run", side_effect=fake_run),
+                mock.patch("installer.veyra_install.subprocess.run", side_effect=fake_run),
+            ):
+                execute_install_plan(plan, dry_run=False, progress_cb=events.append)
+
+            cmds = [c for c, _ in recorded]
+            mkfs_idx = next(i for i, c in enumerate(cmds) if c[0] == "mkfs.btrfs")
+            blkid_idx = next(i for i, c in enumerate(cmds) if c[0] == "blkid")
+            self.assertLess(mkfs_idx, blkid_idx)
+
+            limine_conf = (mount_root / "boot" / "limine" / "limine.conf").read_text(encoding="utf-8")
+            self.assertIn("12345678-aaaa-bbbb-cccc-1234567890ab", limine_conf)
+            self.assertIn("/Windows Boot Manager", limine_conf)
+
+            fstab_text = (mount_root / "etc" / "fstab").read_text(encoding="utf-8")
+            self.assertNotIn("subvolid=", fstab_text)
+
+            locale_gen = (mount_root / "etc" / "locale.gen").read_text(encoding="utf-8")
+            self.assertIn("en_US.UTF-8 UTF-8", locale_gen)
+
+            mkinitcpio = (mount_root / "etc" / "mkinitcpio.conf").read_text(encoding="utf-8")
+            self.assertIn("nvidia_drm", mkinitcpio)
+
+            pacman_conf = (mount_root / "etc" / "pacman.conf").read_text(encoding="utf-8")
+            self.assertIn("[multilib]", pacman_conf)
+
+            pacstrap_calls = [c for c in cmds if c[0] == "pacstrap"]
+            self.assertEqual(len(pacstrap_calls), 1)
+            self.assertIn("-C", pacstrap_calls[0])
+
+            hwclock_calls = [(c, kw) for c, kw in recorded if len(c) >= 4 and c[2] == "hwclock"]
+            self.assertEqual(len(hwclock_calls), 1)
+            self.assertFalse(hwclock_calls[0][1].get("check", True))
+
+            chpasswd_calls = [(c, kw) for c, kw in recorded if len(c) >= 3 and c[2] == "chpasswd"]
+            self.assertEqual(len(chpasswd_calls), 1)
+            self.assertEqual(chpasswd_calls[0][1].get("input"), "jordan:top-secret-password\nroot:top-secret-password\n")
+
+            self.assertFalse((mount_root / "etc" / "sudoers.d" / "99-veyra-install-nopasswd").exists())
+            self.assertTrue(any(e.get("type") == "warn" for e in events))
+            self.assertEqual(events[-1].get("type"), "done")
+            self.assertEqual(cmds[-1], ["umount", "-R", str(mount_root)])
+
+    def test_plain_tui_wizard_fallback(self) -> None:
+        answers = iter(
+            [
+                "2",
+                "/dev/nvme0n1",
+                "veyra-tui",
+                "alex",
+                "UTC",
+                "en_US.UTF-8",
+                "us",
+                "",
+                "4",
+                "",
+                "yes",
+            ]
+        )
+        outputs: list[str] = []
+        hw = detect_hardware(
+            cpuinfo_text="vendor_id : GenuineIntel\n",
+            lspci_text="00:02.0 VGA compatible controller: Intel UHD\n",
+            power_supply_entries=[],
+            backlight_entries=[],
+            is_uefi=True,
+        )
+        cfg = run_tui_wizard(
+            catalog=load_app_catalog(REPO_ROOT),
+            hardware=hw,
+            dry_run=True,
+            input_fn=lambda _: next(answers),
+            output_fn=outputs.append,
+        )
+        self.assertIsNotNone(cfg)
+        assert cfg is not None
+        self.assertEqual(cfg["mode"], "full-disk")
+        self.assertEqual(cfg["target_disk"], "/dev/nvme0n1")
+        self.assertEqual(cfg["hostname"], "veyra-tui")
+        self.assertEqual(cfg["username"], "alex")
+        self.assertEqual(cfg["apps"], ["helix"])
 
 
 if __name__ == "__main__":

@@ -19,14 +19,51 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install archiso
+      - name: Install build dependencies
         run: |
           pacman-key --init
           pacman-key --populate archlinux
-          pacman -Syu --noconfirm archiso
+          pacman -Syu --noconfirm archiso base-devel git sudo
+
+      - name: Cache local AUR repository
+        uses: actions/cache@v4
+        with:
+          path: /tmp/veyra-repo
+          key: veyra-local-aur-v1-${{ hashFiles('.github/workflows/release-iso.yml') }}
+
+      - name: Build local AUR packages (quickshell, yay-bin)
+        run: |
+          mkdir -p /tmp/veyra-repo /tmp/aur-build
+          if ! id -u builder >/dev/null 2>&1; then
+            useradd -m -s /bin/bash builder
+          fi
+          printf 'builder ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/builder
+          chmod 440 /etc/sudoers.d/builder
+          printf 'OPTIONS=(strip docs !libtool !staticlibs emptydirs zipman purge !debug lto)\n' > /home/builder/.makepkg.conf
+          chown builder:builder /home/builder/.makepkg.conf
+          chown -R builder:builder /tmp/veyra-repo /tmp/aur-build
+
+          for pkg in quickshell yay-bin; do
+            if ls /tmp/veyra-repo/"${pkg}"-[0-9]*.pkg.tar.zst >/dev/null 2>&1; then
+              printf 'Using cached package for %s\n' "${pkg}"
+              continue
+            fi
+            su - builder -c "
+              set -euo pipefail
+              rm -rf /tmp/aur-build/${pkg}
+              git clone --depth 1 https://aur.archlinux.org/${pkg}.git /tmp/aur-build/${pkg}
+              cd /tmp/aur-build/${pkg}
+              MAKEFLAGS=\"-j\$(nproc)\" makepkg -s --noconfirm --needed
+              cp -f *.pkg.tar.zst /tmp/veyra-repo/
+            "
+          done
+
+          rm -f /tmp/veyra-repo/veyra-local.db* /tmp/veyra-repo/veyra-local.files*
+          repo-add /tmp/veyra-repo/veyra-local.db.tar.gz /tmp/veyra-repo/*.pkg.tar.zst
+          ls -la /tmp/veyra-repo
 
       - name: Build Veyra ISO
-        run: bash iso/build.sh --work-dir iso/work --out-dir iso/out
+        run: bash iso/build.sh --work-dir iso/work --out-dir iso/out --local-repo /tmp/veyra-repo
 
       - name: Generate SHA256SUMS
         run: |
