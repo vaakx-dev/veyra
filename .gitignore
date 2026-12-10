@@ -1,6 +1,7 @@
 # Build artifacts & ISO output
 iso/work/
 iso/out/
+out/
 *.iso
 *.img
 
