@@ -48,6 +48,9 @@ window-rule {
 
 spawn-at-startup "quickshell"
 spawn-at-startup "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1"
+spawn-at-startup "gnome-keyring-daemon" "--start" "--components=secrets"
+spawn-at-startup "wl-paste" "--watch" "cliphist" "store"
+spawn-at-startup "swayidle" "-w" "timeout" "300" "qs ipc call lock lock" "before-sleep" "qs ipc call lock lock"
 
 environment {
     XDG_CURRENT_DESKTOP "niri"

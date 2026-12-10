@@ -33,6 +33,7 @@ class VeyraCliTestCase(unittest.TestCase):
         env.pop("VEYRA_CONFIG_DIR", None)
         env["HOME"] = str(self.home_dir)
         env["XDG_CONFIG_HOME"] = str(self.xdg_config_home)
+        env["VEYRA_SKIP_GSETTINGS"] = "1"
         if extra_env:
             env.update(extra_env)
         return subprocess.run(
@@ -256,6 +257,10 @@ class VeyraCliTestCase(unittest.TestCase):
             self.assertTrue((self.user_veyra_dir / stub).is_file())
         for generated in ("ghostty-theme", "niri-theme.kdl", "fish-theme.fish"):
             self.assertTrue((self.user_veyra_dir / generated).is_file())
+        self.assertTrue((self.user_veyra_dir / "agents" / "AGENTS.md").is_file())
+        self.assertTrue((self.user_veyra_dir / "agents" / "skills" / "veyra" / "SKILL.md").is_file())
+        self.assertTrue((self.xdg_config_home / "gtk-3.0" / "settings.ini").is_file())
+        self.assertTrue((self.xdg_config_home / "gtk-4.0" / "settings.ini").is_file())
 
     def test_doctor_reports_health_and_detects_invalid_user_json(self) -> None:
         healthy = self.run_cli("doctor")
@@ -314,6 +319,104 @@ class VeyraCliTestCase(unittest.TestCase):
         self.assertGreaterEqual(len(lines), 3)
         self.assertIn("snapper -c root create --description veyra-space:agent-snap", lines[0])
         self.assertTrue(any("wayvnc" in line for line in lines[1:]))
+
+    def test_theme_sync_generates_gtk_settings_for_dark_and_light(self) -> None:
+        dark_preset = self.run_cli("theme", "preset", "monochrome-dark")
+        self.assertEqual(dark_preset.returncode, 0, dark_preset.stderr)
+        dark_sync = self.run_cli("theme", "sync")
+        self.assertEqual(dark_sync.returncode, 0, dark_sync.stderr)
+
+        for gtk_ver in ("gtk-3.0", "gtk-4.0"):
+            ini_path = self.xdg_config_home / gtk_ver / "settings.ini"
+            self.assertTrue(ini_path.is_file())
+            content = ini_path.read_text(encoding="utf-8")
+            self.assertIn("[Settings]", content)
+            self.assertIn("gtk-application-prefer-dark-theme=1", content)
+
+        light_preset = self.run_cli("theme", "preset", "monochrome-light")
+        self.assertEqual(light_preset.returncode, 0, light_preset.stderr)
+        light_sync = self.run_cli("theme", "sync")
+        self.assertEqual(light_sync.returncode, 0, light_sync.stderr)
+
+        for gtk_ver in ("gtk-3.0", "gtk-4.0"):
+            ini_path = self.xdg_config_home / gtk_ver / "settings.ini"
+            content = ini_path.read_text(encoding="utf-8")
+            self.assertIn("[Settings]", content)
+            self.assertIn("gtk-application-prefer-dark-theme=0", content)
+
+    def test_agents_sync_and_list_preserves_user_edits_and_custom_skills(self) -> None:
+        existing_claude = self.home_dir / ".claude" / "CLAUDE.md"
+        existing_claude.parent.mkdir(parents=True, exist_ok=True)
+        existing_claude.write_text("old claude instructions\n", encoding="utf-8")
+
+        dry = self.run_cli("agents", "sync", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertIn("[dry-run]", dry.stdout)
+        self.assertFalse((self.user_veyra_dir / "agents" / "AGENTS.md").exists())
+
+        synced = self.run_cli("agents", "sync")
+        self.assertEqual(synced.returncode, 0, synced.stderr)
+
+        backup = existing_claude.with_name("CLAUDE.md.bak")
+        self.assertTrue(backup.is_file())
+        self.assertEqual(backup.read_text(encoding="utf-8"), "old claude instructions\n")
+
+        hub_dir = self.user_veyra_dir / "agents"
+        hub_agents_md = hub_dir / "AGENTS.md"
+        hub_veyra_skill = hub_dir / "skills" / "veyra" / "SKILL.md"
+        self.assertTrue(hub_agents_md.is_file())
+        self.assertTrue(hub_veyra_skill.is_file())
+
+        expected_files = (
+            self.home_dir / ".claude" / "CLAUDE.md",
+            self.home_dir / ".codex" / "AGENTS.md",
+            self.home_dir / ".agents" / "AGENTS.md",
+        )
+        expected_dirs = (
+            self.home_dir / ".claude" / "skills",
+            self.home_dir / ".codex" / "skills",
+            self.home_dir / ".agents" / "skills",
+        )
+        for path in expected_files:
+            self.assertTrue(path.is_file(), f"missing {path}")
+        for path in expected_dirs:
+            self.assertTrue(path.is_dir(), f"missing {path}")
+            self.assertTrue((path / "veyra" / "SKILL.md").is_file())
+
+        listed_text = self.run_cli("agents", "list")
+        self.assertEqual(listed_text.returncode, 0, listed_text.stderr)
+        self.assertIn("veyra", listed_text.stdout)
+
+        listed_json = self.run_cli("agents", "list", "--json")
+        self.assertEqual(listed_json.returncode, 0, listed_json.stderr)
+        data = json.loads(listed_json.stdout)
+        self.assertTrue(data["agents_md_exists"])
+        skill_names = [s["name"] for s in data["skills"]]
+        self.assertIn("veyra", skill_names)
+        self.assertEqual(len(data["links"]), 6)
+        for link in data["links"]:
+            self.assertIn(link["status"], ("linked", "copied"))
+
+        custom_agents_text = "# Custom Agent Rules\nKeep it minimal.\n"
+        hub_agents_md.write_text(custom_agents_text, encoding="utf-8")
+        custom_skill = hub_dir / "skills" / "custom-tool" / "SKILL.md"
+        custom_skill.parent.mkdir(parents=True, exist_ok=True)
+        custom_skill.write_text("---\nname: custom-tool\ndescription: User skill\n---\n", encoding="utf-8")
+
+        resynced = self.run_cli("agents", "sync")
+        self.assertEqual(resynced.returncode, 0, resynced.stderr)
+
+        self.assertEqual(hub_agents_md.read_text(encoding="utf-8"), custom_agents_text)
+        self.assertTrue(custom_skill.is_file())
+        for path in expected_files:
+            self.assertEqual(path.read_text(encoding="utf-8"), custom_agents_text)
+        for path in expected_dirs:
+            self.assertTrue((path / "custom-tool" / "SKILL.md").is_file())
+
+        listed_after = json.loads(self.run_cli("agents", "list", "--json").stdout)
+        skill_names_after = [s["name"] for s in listed_after["skills"]]
+        self.assertIn("veyra", skill_names_after)
+        self.assertIn("custom-tool", skill_names_after)
 
 
 if __name__ == "__main__":

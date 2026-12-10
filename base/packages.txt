@@ -25,7 +25,9 @@ power-profiles-daemon
 xdg-desktop-portal
 xdg-desktop-portal-gnome
 xdg-desktop-portal-gtk
+gsettings-desktop-schemas
 polkit
+polkit-gnome
 gnome-keyring
 niri
 greetd
@@ -38,6 +40,8 @@ ghostty
 fish
 micro
 wl-clipboard
+cliphist
+swayidle
 grim
 slurp
 brightnessctl
