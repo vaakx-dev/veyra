@@ -31,7 +31,7 @@ jobs:
           path: /tmp/veyra-repo
           key: veyra-local-aur-v1-${{ hashFiles('.github/workflows/release-iso.yml') }}
 
-      - name: Build local AUR packages (google-breakpad, quickshell, yay-bin)
+      - name: Build local AUR packages (yay-bin)
         run: |
           mkdir -p /tmp/veyra-repo /tmp/aur-build
           if ! id -u builder >/dev/null 2>&1; then
@@ -43,24 +43,17 @@ jobs:
           chown builder:builder /home/builder/.makepkg.conf
           chown -R builder:builder /tmp/veyra-repo /tmp/aur-build
 
-          for pkg in google-breakpad quickshell yay-bin; do
+          for pkg in yay-bin; do
             if ls /tmp/veyra-repo/"${pkg}"-[0-9v]*.pkg.tar.zst >/dev/null 2>&1; then
               printf 'Using cached package for %s\n' "${pkg}"
-              if [ "${pkg}" = "google-breakpad" ]; then
-                pacman -U --noconfirm --needed /tmp/veyra-repo/"${pkg}"-[0-9v]*.pkg.tar.zst
-              fi
               continue
-            fi
-            install_flag=""
-            if [ "${pkg}" = "google-breakpad" ]; then
-              install_flag="i"
             fi
             su - builder -c "
               set -euo pipefail
               rm -rf /tmp/aur-build/${pkg}
               git clone --depth 1 https://aur.archlinux.org/${pkg}.git /tmp/aur-build/${pkg}
               cd /tmp/aur-build/${pkg}
-              MAKEFLAGS=\"-j\$(nproc)\" makepkg -s${install_flag} --noconfirm --needed
+              MAKEFLAGS=\"-j\$(nproc)\" makepkg -s --noconfirm --needed
               cp -f *.pkg.tar.zst /tmp/veyra-repo/
             "
           done
