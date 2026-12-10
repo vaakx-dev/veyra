@@ -18,6 +18,36 @@ PanelWindow {
         { id: "warm-mono", label: "Warm" }
     ]
 
+    readonly property var layoutPresets: [
+        { id: "compact", label: "Compact", barHeight: 28, gap: 4, radiusMd: 4, sizeMd: 12 },
+        { id: "balanced", label: "Balanced", barHeight: 34, gap: 8, radiusMd: 6, sizeMd: 13 },
+        { id: "spacious", label: "Spacious", barHeight: 40, gap: 12, radiusMd: 8, sizeMd: 14 }
+    ]
+
+    readonly property var layoutPresetPayloads: ({
+        "compact": {
+            "config": { "bar": { "height": 28, "margin": 4 } },
+            "theme": {
+                "metrics": { "gap": 4, "radiusSm": 2, "radiusMd": 4, "radiusLg": 6, "paddingSm": 4, "paddingMd": 8, "paddingLg": 12 },
+                "typography": { "sizeXs": 10, "sizeSm": 11, "sizeMd": 12, "sizeLg": 15, "sizeXl": 20 }
+            }
+        },
+        "balanced": {
+            "config": { "bar": { "height": 34, "margin": 8 } },
+            "theme": {
+                "metrics": { "gap": 8, "radiusSm": 4, "radiusMd": 6, "radiusLg": 8, "paddingSm": 6, "paddingMd": 10, "paddingLg": 16 },
+                "typography": { "sizeXs": 11, "sizeSm": 12, "sizeMd": 13, "sizeLg": 16, "sizeXl": 22 }
+            }
+        },
+        "spacious": {
+            "config": { "bar": { "height": 40, "margin": 12 } },
+            "theme": {
+                "metrics": { "gap": 12, "radiusSm": 6, "radiusMd": 8, "radiusLg": 10, "paddingSm": 8, "paddingMd": 12, "paddingLg": 20 },
+                "typography": { "sizeXs": 12, "sizeSm": 13, "sizeMd": 14, "sizeLg": 17, "sizeXl": 24 }
+            }
+        }
+    })
+
     readonly property var presetPayloads: ({
         "monochrome-dark": {
             "name": "veyra-monochrome-dark",
@@ -117,6 +147,21 @@ PanelWindow {
             "  if command -v veyra >/dev/null 2>&1; then veyra theme sync >/dev/null 2>&1 || true; fi; " +
             "fi"
         runWriter(script, "Preset: " + presetId)
+    }
+
+    function applyLayoutPreset(presetId) {
+        const payload = layoutPresetPayloads[presetId]
+        if (!payload) return
+        const cfgFallback = pythonMergeCmd(Config.userPath, payload.config)
+        const themeFallback = pythonMergeCmd(Theme.userPath, payload.theme)
+        const script =
+            "if command -v veyra >/dev/null 2>&1 && veyra config preset " + presetId + " >/dev/null 2>&1; then " +
+            "  true; " +
+            "else " +
+            "  " + cfgFallback + " && " + themeFallback + "; " +
+            "  if command -v veyra >/dev/null 2>&1; then veyra theme sync >/dev/null 2>&1 || true; fi; " +
+            "fi"
+        runWriter(script, "Layout: " + presetId)
     }
 
     function setThemeValue(dottedKey, value, patchObj, label) {
@@ -350,6 +395,64 @@ PanelWindow {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: panel.applyPreset(modelData.id)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Text {
+                        text: "Layout Density"
+                        color: Theme.fgMuted
+                        font.family: Theme.uiFamily
+                        font.pixelSize: Theme.sizeXs
+                        font.weight: Font.Medium
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Repeater {
+                            model: panel.layoutPresets
+
+                            Rectangle {
+                                required property var modelData
+                                readonly property bool isActive: Config.barHeight === modelData.barHeight
+                                    && Theme.gap === modelData.gap
+                                    && Theme.radiusMd === modelData.radiusMd
+                                    && Theme.sizeMd === modelData.sizeMd
+
+                                Layout.fillWidth: true
+                                height: 30
+                                radius: Theme.radiusSm
+                                color: isActive
+                                    ? Theme.accent
+                                    : (densityArea.containsMouse ? Theme.surfaceHover : Theme.surfaceElevated)
+                                border.color: isActive ? Theme.accent : Theme.border
+                                border.width: Theme.borderWidth
+
+                                Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: modelData.label
+                                    color: isActive ? Theme.accentFg : Theme.fg
+                                    font.family: Theme.uiFamily
+                                    font.pixelSize: Theme.sizeSm
+                                    font.weight: isActive ? Font.DemiBold : Font.Normal
+                                }
+
+                                MouseArea {
+                                    id: densityArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: panel.applyLayoutPreset(modelData.id)
                                 }
                             }
                         }

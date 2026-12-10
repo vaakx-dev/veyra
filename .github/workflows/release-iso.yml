@@ -1,0 +1,52 @@
+name: Release ISO
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+      options: --privileged
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install archiso
+        run: |
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Syu --noconfirm archiso
+
+      - name: Build Veyra ISO
+        run: bash iso/build.sh --work-dir iso/work --out-dir iso/out
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd iso/out
+          sha256sum veyra-*.iso > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-iso
+          path: |
+            iso/out/veyra-*.iso
+            iso/out/SHA256SUMS
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            iso/out/veyra-*.iso
+            iso/out/SHA256SUMS

@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check Python syntax
+        run: python3 -m py_compile cli/veyra spaces/*.py installer/*.py tests/*.py scripts/*.py
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Validate ISO shell scripts
+        run: |
+          bash -n iso/build.sh
+          bash -n iso/profile/profiledef.sh
+          bash iso/build.sh --check
+
+      - name: Run JSON, comment-free, and QML static validation
+        run: python3 scripts/validate.py

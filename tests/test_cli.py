@@ -162,6 +162,49 @@ class VeyraCliTestCase(unittest.TestCase):
         self.assertEqual(after_reset["bar"]["height"], 34)
         self.assertEqual(after_reset["bar"]["position"], "top")
 
+    def test_config_presets_and_preset_application(self) -> None:
+        listed = self.run_cli("config", "presets")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        for name in ("compact", "balanced", "spacious"):
+            self.assertIn(name, listed.stdout)
+
+        compact = self.run_cli("config", "preset", "compact")
+        self.assertEqual(compact.returncode, 0, compact.stderr)
+
+        cfg_compact = json.loads(self.run_cli("config", "show").stdout)
+        theme_compact = json.loads(self.run_cli("theme", "show").stdout)
+        self.assertEqual(cfg_compact["bar"]["height"], 28)
+        self.assertEqual(cfg_compact["bar"]["margin"], 4)
+        self.assertEqual(theme_compact["metrics"]["gap"], 4)
+        self.assertEqual(theme_compact["metrics"]["radiusMd"], 4)
+        self.assertEqual(theme_compact["typography"]["sizeMd"], 12)
+
+        niri_theme = (self.user_veyra_dir / "niri-theme.kdl").read_text(encoding="utf-8")
+        self.assertIn("gaps 4", niri_theme)
+        self.assertIn("geometry-corner-radius 4", niri_theme)
+
+        spacious = self.run_cli("config", "preset", "spacious")
+        self.assertEqual(spacious.returncode, 0, spacious.stderr)
+        cfg_spacious = json.loads(self.run_cli("config", "show").stdout)
+        theme_spacious = json.loads(self.run_cli("theme", "show").stdout)
+        self.assertEqual(cfg_spacious["bar"]["height"], 40)
+        self.assertEqual(theme_spacious["metrics"]["gap"], 12)
+        self.assertEqual(theme_spacious["metrics"]["radiusMd"], 8)
+        self.assertEqual(theme_spacious["typography"]["sizeMd"], 14)
+
+        balanced = self.run_cli("config", "preset", "balanced")
+        self.assertEqual(balanced.returncode, 0, balanced.stderr)
+        cfg_balanced = json.loads(self.run_cli("config", "show").stdout)
+        theme_balanced = json.loads(self.run_cli("theme", "show").stdout)
+        self.assertEqual(cfg_balanced["bar"]["height"], 34)
+        self.assertEqual(theme_balanced["metrics"]["gap"], 8)
+        self.assertEqual(theme_balanced["metrics"]["radiusMd"], 6)
+        self.assertEqual(theme_balanced["typography"]["sizeMd"], 13)
+
+        unknown = self.run_cli("config", "preset", "nonexistent")
+        self.assertNotEqual(unknown.returncode, 0)
+        self.assertIn("Unknown config preset", unknown.stderr)
+
     def test_apply_backups_stubs_and_theme_sync(self) -> None:
         existing_niri = self.xdg_config_home / "niri" / "config.kdl"
         existing_niri.parent.mkdir(parents=True, exist_ok=True)
