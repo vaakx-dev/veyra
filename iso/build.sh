@@ -19,6 +19,7 @@ PAYLOAD_DIRS=(
   "shell"
   "spaces"
   "installer"
+  "agents"
 )
 
 REQUIRED_PROFILE_FILES=(
@@ -28,8 +29,10 @@ REQUIRED_PROFILE_FILES=(
   "airootfs/etc/hostname"
   "airootfs/etc/locale.conf"
   "airootfs/etc/vconsole.conf"
+  "airootfs/etc/pacman.d/mirrorlist"
   "airootfs/etc/greetd/config.toml"
   "airootfs/etc/systemd/system/getty@tty1.service.d/autologin.conf"
+  "airootfs/etc/systemd/system/pacman-init.service"
   "airootfs/root/.bash_profile"
   "efiboot/loader/loader.conf"
   "efiboot/loader/entries/01-veyra-live.conf"
@@ -41,6 +44,7 @@ REQUIRED_EXTRA_FILES=(
   "iso/live-session.sh"
   "shell/Onboarding.qml"
   "shell/Greeter.qml"
+  "agents/AGENTS.md"
 )
 
 usage() {
@@ -157,6 +161,7 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
   printf '[dry-run] ln -sfn /dev/null %q\n' "${STAGING_PROFILE}/airootfs/etc/systemd/system/systemd-firstboot.service"
   printf '[dry-run] ln -sfn /usr/lib/systemd/system/NetworkManager.service %q\n' "${STAGING_PROFILE}/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
   printf '[dry-run] ln -sfn /usr/lib/systemd/system/iwd.service %q\n' "${STAGING_PROFILE}/airootfs/etc/systemd/system/multi-user.target.wants/iwd.service"
+  printf '[dry-run] ln -sfn /etc/systemd/system/pacman-init.service %q\n' "${STAGING_PROFILE}/airootfs/etc/systemd/system/multi-user.target.wants/pacman-init.service"
   printf '[dry-run] ln -sfn /opt/veyra/cli/veyra %q\n' "${STAGING_PROFILE}/airootfs/usr/local/bin/veyra"
   printf '[dry-run] ln -sfn /opt/veyra/installer/veyra_install.py %q\n' "${STAGING_PROFILE}/airootfs/usr/local/bin/veyra-install"
   printf '[dry-run] chmod 755 %q %q %q\n' \
@@ -202,6 +207,7 @@ ln -sfn /usr/share/zoneinfo/UTC "${STAGING_PROFILE}/airootfs/etc/localtime"
 ln -sfn /dev/null "${STAGING_PROFILE}/airootfs/etc/systemd/system/systemd-firstboot.service"
 ln -sfn /usr/lib/systemd/system/NetworkManager.service "${STAGING_PROFILE}/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
 ln -sfn /usr/lib/systemd/system/iwd.service "${STAGING_PROFILE}/airootfs/etc/systemd/system/multi-user.target.wants/iwd.service"
+ln -sfn /etc/systemd/system/pacman-init.service "${STAGING_PROFILE}/airootfs/etc/systemd/system/multi-user.target.wants/pacman-init.service"
 
 ln -sfn /opt/veyra/cli/veyra "${STAGING_PROFILE}/airootfs/usr/local/bin/veyra"
 ln -sfn /opt/veyra/installer/veyra_install.py "${STAGING_PROFILE}/airootfs/usr/local/bin/veyra-install"

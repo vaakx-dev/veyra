@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import sys
@@ -23,6 +24,11 @@ from installer.hardware import NVIDIA_KMS_MODULES, detect_hardware
 from installer.network import probe_network, scan_wifi
 from installer.tui import run_tui_wizard
 from installer.veyra_install import (
+    DEFAULT_MIRRORS,
+    _cleanup_mount,
+    _ensure_mirrorlist,
+    _ensure_pacman_keyring,
+    _run_logged,
     add_mkinitcpio_modules,
     build_install_plan,
     build_pacstrap_pacman_conf,
@@ -394,6 +400,147 @@ class TestInstallerHelpers(unittest.TestCase):
         self.assertEqual(scan["networks"][1]["ssid"], "Office:Net")
         self.assertEqual(scan["networks"][1]["signal"], 85)
 
+    def test_ensure_mirrorlist_writes_geoip_mirrors_when_missing_or_commented(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mirrorlist = Path(tmpdir) / "etc" / "pacman.d" / "mirrorlist"
+            events: list[dict[str, object]] = []
+            wrote_missing = _ensure_mirrorlist(mirrorlist_path=mirrorlist, progress_cb=events.append)
+            self.assertTrue(wrote_missing)
+            content = mirrorlist.read_text(encoding="utf-8")
+            for mirror in DEFAULT_MIRRORS:
+                self.assertIn(mirror, content)
+            self.assertTrue(any(e.get("type") == "log" for e in events))
+
+            mirrorlist.write_text("#Server = https://example.org/$repo/os/$arch\n\n", encoding="utf-8")
+            wrote_commented = _ensure_mirrorlist(mirrorlist_path=mirrorlist)
+            self.assertTrue(wrote_commented)
+            self.assertIn(DEFAULT_MIRRORS[0], mirrorlist.read_text(encoding="utf-8"))
+
+            custom = "Server = https://custom.example.org/$repo/os/$arch\n"
+            mirrorlist.write_text(custom, encoding="utf-8")
+            wrote_active = _ensure_mirrorlist(mirrorlist_path=mirrorlist)
+            self.assertFalse(wrote_active)
+            self.assertEqual(mirrorlist.read_text(encoding="utf-8"), custom)
+
+    def test_ensure_pacman_keyring_initializes_when_missing_and_skips_when_present(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pubring = Path(tmpdir) / "gnupg" / "pubring.gpg"
+            called: list[list[str]] = []
+            events: list[dict[str, object]] = []
+
+            def fake_run_logged(cmd: list[str], progress_cb=None) -> None:
+                called.append(list(cmd))
+                if progress_cb is not None:
+                    progress_cb({"type": "log", "line": f"ran {cmd[0]}"})
+
+            with mock.patch("installer.veyra_install._run_logged", side_effect=fake_run_logged):
+                initialized = _ensure_pacman_keyring(progress_cb=events.append, pubring_path=pubring)
+            self.assertTrue(initialized)
+            self.assertEqual(
+                called,
+                [
+                    ["pacman-key", "--init"],
+                    ["pacman-key", "--populate", "archlinux"],
+                ],
+            )
+            self.assertTrue(any(e.get("type") == "log" for e in events))
+
+            pubring.parent.mkdir(parents=True, exist_ok=True)
+            pubring.write_bytes(b"pubring")
+            called.clear()
+            with mock.patch("installer.veyra_install._run_logged", side_effect=fake_run_logged):
+                skipped = _ensure_pacman_keyring(pubring_path=pubring)
+            self.assertFalse(skipped)
+            self.assertEqual(called, [])
+
+    def test_agents_directory_staged_in_iso_and_copied_by_installer(self) -> None:
+        self.assertTrue((REPO_ROOT / "agents" / "AGENTS.md").is_file())
+        build_sh = (REPO_ROOT / "iso" / "build.sh").read_text(encoding="utf-8")
+        self.assertIn('"agents"', build_sh)
+        self.assertIn('"agents/AGENTS.md"', build_sh)
+        self.assertIn("pacman-init.service", build_sh)
+        self.assertIn("airootfs/etc/pacman.d/mirrorlist", build_sh)
+        self.assertTrue((REPO_ROOT / "iso" / "profile" / "airootfs" / "etc" / "pacman.d" / "mirrorlist").is_file())
+        self.assertTrue(
+            (REPO_ROOT / "iso" / "profile" / "airootfs" / "etc" / "systemd" / "system" / "pacman-init.service").is_file()
+        )
+        plan = build_install_plan(
+            config={
+                "mode": "full-disk",
+                "target_disk": "/dev/nvme0n1",
+                "mount_root": "/mnt",
+            },
+            repo_root=REPO_ROOT,
+            dry_run=True,
+        )
+        self.assertIn(["cp", "-a", f"{REPO_ROOT}/.", "/mnt/opt/veyra/"], plan["chroot_commands"])
+
+    def test_cleanup_mount_kills_gpg_agent_syncs_and_retries_umount(self) -> None:
+        calls: list[list[str]] = []
+        umount_attempts = 0
+
+        def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            nonlocal umount_attempts
+            calls.append(list(cmd))
+            if cmd and cmd[0] == "umount":
+                umount_attempts += 1
+                rc = 32 if umount_attempts == 1 else 0
+                return subprocess.CompletedProcess(cmd, rc, stdout="", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with (
+            mock.patch("installer.veyra_install.subprocess.run", side_effect=fake_run),
+            mock.patch("installer.veyra_install.time.sleep") as sleep_mock,
+        ):
+            _cleanup_mount("/mnt")
+
+        self.assertEqual(
+            calls,
+            [
+                ["gpgconf", "--homedir", "/mnt/etc/pacman.d/gnupg", "--kill", "gpg-agent"],
+                ["sync"],
+                ["umount", "-R", "/mnt"],
+                ["umount", "-R", "/mnt"],
+            ],
+        )
+        sleep_mock.assert_called_once_with(1)
+
+    def test_run_logged_streams_lines_and_formats_concise_error(self) -> None:
+        events: list[dict[str, object]] = []
+        fake_stdout = io.StringIO("downloading core.db\n\nerror: no servers configured for repository\nfinishing up\n")
+        fake_proc = mock.MagicMock()
+        fake_proc.stdout = fake_stdout
+        fake_proc.wait.return_value = 1
+
+        long_cmd = ["pacstrap", "-K", "/mnt", *(f"pkg-{i}" for i in range(56))]
+        with mock.patch("installer.veyra_install.subprocess.Popen", return_value=fake_proc):
+            with self.assertRaises(RuntimeError) as ctx:
+                _run_logged(long_cmd, progress_cb=events.append)
+
+        msg = str(ctx.exception)
+        self.assertEqual(msg, "pacstrap failed (exit 1): error: no servers configured for repository")
+        self.assertLessEqual(len(msg), 200)
+        self.assertNotIn("pkg-55", msg)
+        self.assertEqual(
+            events,
+            [
+                {"type": "log", "line": "downloading core.db"},
+                {"type": "log", "line": "error: no servers configured for repository"},
+                {"type": "log", "line": "finishing up"},
+            ],
+        )
+
+        long_line = "ERROR: " + ("x" * 260)
+        fake_proc_long = mock.MagicMock()
+        fake_proc_long.stdout = io.StringIO(long_line + "\n")
+        fake_proc_long.wait.return_value = 2
+        with mock.patch("installer.veyra_install.subprocess.Popen", return_value=fake_proc_long):
+            with self.assertRaises(RuntimeError) as ctx_long:
+                _run_logged(["arch-chroot", "/mnt", "mkinitcpio", "-P"])
+        self.assertLessEqual(len(str(ctx_long.exception)), 200)
+        self.assertTrue(str(ctx_long.exception).startswith("arch-chroot failed (exit 2): "))
+        self.assertTrue(str(ctx_long.exception).endswith("..."))
+
 
 class TestInstallerEndToEnd(unittest.TestCase):
     def test_dry_run_with_config_file(self) -> None:
@@ -604,12 +751,25 @@ class TestInstallerEndToEnd(unittest.TestCase):
                     return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="aur timeout")
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
+            def fake_popen(cmd: list[str], **kwargs: object) -> mock.MagicMock:
+                recorded.append((list(cmd), dict(kwargs)))
+                proc = mock.MagicMock()
+                proc.stdout = io.StringIO(f"ok {cmd[0]}\n")
+                proc.wait.return_value = 0
+                return proc
+
             with (
                 mock.patch("installer.veyra_install._run_preflight_checks"),
+                mock.patch("installer.veyra_install._ensure_mirrorlist") as mirror_mock,
+                mock.patch("installer.veyra_install._ensure_pacman_keyring") as keyring_mock,
                 mock.patch("installer.disk.subprocess.run", side_effect=fake_run),
                 mock.patch("installer.veyra_install.subprocess.run", side_effect=fake_run),
+                mock.patch("installer.veyra_install.subprocess.Popen", side_effect=fake_popen),
             ):
                 execute_install_plan(plan, dry_run=False, progress_cb=events.append)
+
+            mirror_mock.assert_called_once()
+            keyring_mock.assert_called_once()
 
             cmds = [c for c, _ in recorded]
             mkfs_idx = next(i for i, c in enumerate(cmds) if c[0] == "mkfs.btrfs")
@@ -647,7 +807,14 @@ class TestInstallerEndToEnd(unittest.TestCase):
             self.assertFalse((mount_root / "etc" / "sudoers.d" / "99-veyra-install-nopasswd").exists())
             self.assertTrue(any(e.get("type") == "warn" for e in events))
             self.assertEqual(events[-1].get("type"), "done")
-            self.assertEqual(cmds[-1], ["umount", "-R", str(mount_root)])
+            self.assertEqual(
+                cmds[-3:],
+                [
+                    ["gpgconf", "--homedir", f"{mount_root}/etc/pacman.d/gnupg", "--kill", "gpg-agent"],
+                    ["sync"],
+                    ["umount", "-R", str(mount_root)],
+                ],
+            )
 
     def test_plain_tui_wizard_fallback(self) -> None:
         answers = iter(

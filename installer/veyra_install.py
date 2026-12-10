@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -34,6 +36,11 @@ ProgressCallback = Callable[[dict[str, Any]], None]
 PLACEHOLDER_UUID = "00000000-0000-4000-8000-000000000000"
 LOCAL_REPO_DIR = Path("/opt/veyra/repo")
 LOCAL_REPO_DB_NAME = "veyra-local.db.tar.gz"
+DEFAULT_MIRRORS: tuple[str, ...] = (
+    "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch",
+    "Server = https://fastly.mirror.pkgbuild.com/$repo/os/$arch",
+    "Server = https://mirror.rackspace.com/archlinux/$repo/os/$arch",
+)
 
 ENABLED_SERVICES: tuple[str, ...] = (
     "NetworkManager",
@@ -588,6 +595,96 @@ def _emit_step(callback: ProgressCallback | None, index: int, status: str) -> No
     )
 
 
+def _pick_error_line(lines: list[str]) -> str:
+    error_pattern = re.compile(r"(?:error:|failed)", re.IGNORECASE)
+    for line in reversed(lines):
+        if error_pattern.search(line):
+            return line
+    if lines:
+        return lines[-1]
+    return "command exited with non-zero status"
+
+
+def _format_command_error(cmd: list[str], rc: int, tail_lines: list[str]) -> str:
+    prog = cmd[0] if cmd else "command"
+    detail = _pick_error_line(tail_lines)
+    msg = f"{prog} failed (exit {rc}): {detail}"
+    if len(msg) > 200:
+        return msg[:197] + "..."
+    return msg
+
+
+def _run_logged(
+    cmd: list[str],
+    progress_cb: ProgressCallback | None = None,
+) -> None:
+    tail: collections.deque[str] = collections.deque(maxlen=25)
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
+    if proc.stdout is not None:
+        for raw_line in proc.stdout:
+            line = raw_line.strip()
+            if not line:
+                continue
+            tail.append(line)
+            _emit(progress_cb, {"type": "log", "line": line})
+        proc.stdout.close()
+    rc = proc.wait()
+    if rc != 0:
+        raise RuntimeError(_format_command_error(cmd, rc, list(tail)))
+
+
+def _ensure_mirrorlist(
+    mirrorlist_path: Path | None = None,
+    progress_cb: ProgressCallback | None = None,
+) -> bool:
+    target = Path("/etc/pacman.d/mirrorlist") if mirrorlist_path is None else mirrorlist_path
+    active_re = re.compile(r"^\s*Server\s*=\s*\S+")
+    if target.is_file():
+        content = target.read_text(encoding="utf-8", errors="replace")
+        if any(active_re.match(line) for line in content.splitlines()):
+            return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("\n".join(DEFAULT_MIRRORS) + "\n", encoding="utf-8")
+    _emit(progress_cb, {"type": "log", "line": f"Configured fallback Arch mirrors in {target}"})
+    return True
+
+
+def _ensure_pacman_keyring(
+    progress_cb: ProgressCallback | None = None,
+    pubring_path: Path | None = None,
+) -> bool:
+    target = Path("/etc/pacman.d/gnupg/pubring.gpg") if pubring_path is None else pubring_path
+    if target.is_file():
+        return False
+    _emit(progress_cb, {"type": "log", "line": "Initializing host pacman keyring..."})
+    _run_logged(["pacman-key", "--init"], progress_cb=progress_cb)
+    _run_logged(["pacman-key", "--populate", "archlinux"], progress_cb=progress_cb)
+    return True
+
+
+def _cleanup_mount(mount_root: str) -> None:
+    try:
+        subprocess.run(
+            ["gpgconf", "--homedir", f"{mount_root}/etc/pacman.d/gnupg", "--kill", "gpg-agent"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        pass
+    subprocess.run(["sync"], check=False)
+    proc = subprocess.run(["umount", "-R", mount_root], check=False)
+    if proc.returncode != 0:
+        time.sleep(1)
+        subprocess.run(["umount", "-R", mount_root], check=False)
+
+
 def _run_preflight_checks(plan: dict[str, Any]) -> None:
     if hasattr(os, "geteuid") and os.geteuid() != 0:
         raise PermissionError("veyra-install must be run as root")
@@ -789,6 +886,8 @@ def execute_install_plan(
         _emit_step(progress_cb, 1, "done")
 
         _emit_step(progress_cb, 2, "running")
+        _ensure_mirrorlist(progress_cb=progress_cb)
+        _ensure_pacman_keyring(progress_cb=progress_cb)
         local_repo_dir = Path(plan.get("_local_repo_dir") or str(LOCAL_REPO_DIR))
         local_repo_db = local_repo_dir / LOCAL_REPO_DB_NAME
         temp_pacman_conf: Path | None = None
@@ -802,7 +901,7 @@ def execute_install_plan(
                     tmp.write(conf_text)
                     temp_pacman_conf = Path(tmp.name)
                 pacstrap_cmd = ["pacstrap", "-K", "-C", str(temp_pacman_conf), mount_root, *plan["pacstrap_packages"]]
-            subprocess.run(pacstrap_cmd, check=True)
+            _run_logged(pacstrap_cmd, progress_cb=progress_cb)
         finally:
             if temp_pacman_conf is not None and temp_pacman_conf.exists():
                 temp_pacman_conf.unlink()
@@ -842,7 +941,7 @@ def execute_install_plan(
 
         _emit_step(progress_cb, 5, "running")
         for cmd in plan["bootloader"]["install_commands"]:
-            subprocess.run(cmd, check=True)
+            _run_logged(cmd, progress_cb=progress_cb)
         _emit_step(progress_cb, 5, "done")
 
         _emit_step(progress_cb, 6, "running")
@@ -851,7 +950,7 @@ def execute_install_plan(
             if len(cmd) >= 4 and cmd[2] == "hwclock":
                 subprocess.run(cmd, check=False)
                 continue
-            subprocess.run(cmd, check=True)
+            _run_logged(cmd, progress_cb=progress_cb)
             if len(cmd) >= 3 and cmd[2] == "useradd" and password:
                 set_chroot_passwords(mount_root, plan["username"], password)
         _emit_step(progress_cb, 6, "done")
@@ -870,7 +969,7 @@ def execute_install_plan(
         _emit(progress_cb, {"type": "done", "message": "Installation complete"})
     finally:
         if mounted:
-            subprocess.run(["umount", "-R", mount_root], check=False)
+            _cleanup_mount(mount_root)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

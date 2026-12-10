@@ -271,8 +271,40 @@ ShellRoot {
             return /^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$/.test(host)
         }
 
+        function hostnameInvalid() {
+            return !isValidHostname(hostnameValue.trim())
+        }
+
+        function usernameInvalid() {
+            const u = usernameValue.trim()
+            return u.length > 0 && !isValidUsername(u)
+        }
+
         function passwordMismatch() {
             return confirmPasswordValue.length > 0 && passwordValue !== confirmPasswordValue
+        }
+
+        function selectTopTimezone() {
+            const list = filteredTimezones()
+            if (list.length > 0) {
+                timezoneValue = list[0]
+            }
+        }
+
+        function focusStep(step) {
+            if (step === 3) {
+                usernameInput.forceActiveFocus()
+            } else {
+                rootScope.forceActiveFocus()
+            }
+        }
+
+        function setStep(step) {
+            currentStep = step
+            if (currentStep === 1 && wifiNetworks.length === 0 && !wifiScanning) {
+                scanWifi()
+            }
+            Qt.callLater(function() { focusStep(currentStep) })
         }
 
         function canProceedFromStep(step) {
@@ -301,16 +333,20 @@ ShellRoot {
                 return
             }
             if (!canProceedFromStep(currentStep)) return
-            currentStep += 1
-            if (currentStep === 1 && wifiNetworks.length === 0 && !wifiScanning) {
-                scanWifi()
-            }
+            setStep(currentStep + 1)
         }
 
         function goBack() {
+            if (installState === "error") {
+                installState = "review"
+                installError = ""
+                showLogs = false
+                Qt.callLater(function() { focusStep(currentStep) })
+                return
+            }
             if (installState !== "review") return
             if (currentStep > 0) {
-                currentStep -= 1
+                setStep(currentStep - 1)
             }
         }
 
@@ -412,6 +448,20 @@ ShellRoot {
             installSteps = copy
         }
 
+        function markRunningStepsError() {
+            const copy = installSteps.slice()
+            let changed = false
+            for (let i = 0; i < copy.length; i++) {
+                if (copy[i].status === "running") {
+                    copy[i] = { id: copy[i].id, label: copy[i].label, status: "error" }
+                    changed = true
+                }
+            }
+            if (changed) {
+                installSteps = copy
+            }
+        }
+
         function handleInstallEvent(rawLine) {
             const trimmed = (rawLine || "").trim()
             if (trimmed.length === 0) return
@@ -466,6 +516,8 @@ ShellRoot {
                 const errMsg = String(parsed.message || parsed.error || "Installation failed.")
                 installError = errMsg
                 installState = "error"
+                markRunningStepsError()
+                showLogs = true
                 appendLog("[error] " + errMsg)
             } else if (kind === "complete" || kind === "done") {
                 installPercent = 100
@@ -583,6 +635,9 @@ ShellRoot {
                 } else {
                     win.installState = "error"
                     win.installError = "Failed to write install config."
+                    win.markRunningStepsError()
+                    win.showLogs = true
+                    win.appendLog("[error] Failed to write install config.")
                 }
             }
         }
@@ -616,6 +671,8 @@ ShellRoot {
                     }
                 } else {
                     win.installState = "error"
+                    win.markRunningStepsError()
+                    win.showLogs = true
                     if (win.installError.length === 0) {
                         win.installError = "Installer exited with code " + code + "."
                     }
@@ -638,7 +695,7 @@ ShellRoot {
 
             Keys.onPressed: function(event) {
                 if (event.key === Qt.Key_Escape) {
-                    if (win.installState === "review" && win.currentStep > 0) {
+                    if (win.installState === "error" || (win.installState === "review" && win.currentStep > 0)) {
                         win.goBack()
                         event.accepted = true
                     }
@@ -670,6 +727,7 @@ ShellRoot {
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 48
+                        implicitHeight: 48
                         color: "transparent"
 
                         RowLayout {
@@ -700,6 +758,8 @@ ShellRoot {
 
                                         implicitWidth: stepLabel.implicitWidth
                                         implicitHeight: 28
+                                        Layout.preferredWidth: stepLabel.implicitWidth
+                                        Layout.preferredHeight: 28
 
                                         Text {
                                             id: stepLabel
@@ -726,7 +786,7 @@ ShellRoot {
                                             anchors.fill: parent
                                             enabled: win.installState === "review" && index < win.currentStep
                                             cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                            onClicked: win.currentStep = index
+                                            onClicked: win.setStep(index)
                                         }
                                     }
                                 }
@@ -745,6 +805,7 @@ ShellRoot {
                     Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
+                        clip: true
 
                         Item {
                             id: stepWelcome
@@ -825,22 +886,31 @@ ShellRoot {
                                 }
 
                                 Text {
-                                    visible: win.probeError.length > 0
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 16
+                                    implicitHeight: 16
+                                    opacity: win.probeError.length > 0 ? 1.0 : 0.0
                                     text: win.probeError
                                     color: Theme.fgMuted
                                     font.family: Theme.fontSans
                                     font.pixelSize: Theme.sizeXs
+                                    elide: Text.ElideRight
                                 }
 
-                                Item { Layout.preferredHeight: 4 }
+                                Item {
+                                    Layout.preferredHeight: 4
+                                    implicitHeight: 4
+                                }
 
                                 Rectangle {
                                     id: beginBtn
                                     implicitWidth: 160
-                                    height: 36
+                                    implicitHeight: 36
+                                    Layout.preferredWidth: 160
+                                    Layout.preferredHeight: 36
                                     radius: Theme.radiusControl
                                     color: beginArea.containsMouse ? "#ffffff" : Theme.fg
-                                    activeFocusOnTab: true
+                                    activeFocusOnTab: stepWelcome.visible
 
                                     Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
@@ -888,16 +958,21 @@ ShellRoot {
                                     }
 
                                     RowLayout {
+                                        Layout.fillWidth: true
                                         spacing: 6
 
                                         Rectangle {
-                                            width: 6
-                                            height: 6
+                                            implicitWidth: 6
+                                            implicitHeight: 6
+                                            Layout.preferredWidth: 6
+                                            Layout.preferredHeight: 6
                                             radius: 3
                                             color: win.networkOnline ? Theme.success : Theme.fgSubtle
                                         }
 
                                         Text {
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
                                             text: win.networkOnline
                                                 ? ("Connected" + (win.networkType ? " · " + win.networkType : "") + (win.networkSsid ? " (" + win.networkSsid + ")" : ""))
                                                 : "Offline"
@@ -910,7 +985,9 @@ ShellRoot {
 
                                 Rectangle {
                                     implicitWidth: refreshLabel.implicitWidth + 20
-                                    height: 30
+                                    implicitHeight: 30
+                                    Layout.preferredWidth: implicitWidth
+                                    Layout.preferredHeight: 30
                                     radius: Theme.radiusControl
                                     color: refreshArea.containsMouse ? Theme.surfaceAlt : "transparent"
                                     border.color: Theme.border
@@ -939,11 +1016,15 @@ ShellRoot {
                             }
 
                             Text {
-                                visible: win.wifiStatusMessage.length > 0
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 16
+                                implicitHeight: 16
+                                opacity: win.wifiStatusMessage.length > 0 ? 1.0 : 0.0
                                 text: win.wifiStatusMessage
                                 color: win.wifiStatusError ? Theme.danger : Theme.fgMuted
                                 font.family: Theme.fontSans
                                 font.pixelSize: Theme.sizeXs
+                                elide: Text.ElideRight
                             }
 
                             Rectangle {
@@ -1045,7 +1126,8 @@ ShellRoot {
 
                                                 Rectangle {
                                                     Layout.fillWidth: true
-                                                    height: 30
+                                                    implicitHeight: 30
+                                                    Layout.preferredHeight: 30
                                                     radius: Theme.radiusInner
                                                     color: Theme.bg
                                                     border.color: wifiPwInput.activeFocus ? Theme.borderFocus : Theme.border
@@ -1064,11 +1146,25 @@ ShellRoot {
                                                         font.pixelSize: Theme.sizeSm
                                                         echoMode: TextInput.Password
                                                         clip: true
-                                                        text: win.wifiPassword
+                                                        activeFocusOnTab: stepNetwork.visible && expanded
+                                                        Component.onCompleted: text = win.wifiPassword
                                                         onTextEdited: win.wifiPassword = text
                                                         Keys.onReturnPressed: function(event) {
                                                             event.accepted = true
                                                             win.connectWifi(ssid, win.wifiPassword)
+                                                        }
+                                                        Keys.onEnterPressed: function(event) {
+                                                            event.accepted = true
+                                                            win.connectWifi(ssid, win.wifiPassword)
+                                                        }
+
+                                                        Connections {
+                                                            target: win
+                                                            function onWifiPasswordChanged() {
+                                                                if (wifiPwInput.text !== win.wifiPassword) {
+                                                                    wifiPwInput.text = win.wifiPassword
+                                                                }
+                                                            }
                                                         }
 
                                                         Text {
@@ -1085,15 +1181,20 @@ ShellRoot {
 
                                                 Rectangle {
                                                     implicitWidth: 84
-                                                    height: 30
+                                                    implicitHeight: 30
+                                                    Layout.preferredWidth: 84
+                                                    Layout.preferredHeight: 30
                                                     radius: Theme.radiusInner
-                                                    color: connectBtnArea.containsMouse ? "#ffffff" : Theme.fg
-                                                    opacity: win.wifiConnecting ? 0.5 : 1.0
+                                                    color: win.wifiConnecting
+                                                        ? Theme.surfaceAlt
+                                                        : (connectBtnArea.containsMouse ? "#ffffff" : Theme.fg)
+                                                    border.color: win.wifiConnecting ? Theme.border : "transparent"
+                                                    border.width: Theme.borderWidth
 
                                                     Text {
                                                         anchors.centerIn: parent
                                                         text: win.wifiConnecting ? "..." : "Connect"
-                                                        color: Theme.onAccent
+                                                        color: win.wifiConnecting ? Theme.fgSubtle : Theme.onAccent
                                                         font.family: Theme.fontSans
                                                         font.pixelSize: Theme.sizeSm
                                                         font.weight: Font.Medium
@@ -1127,6 +1228,8 @@ ShellRoot {
                                                     win.wifiPassword = ""
                                                     if (!secured) {
                                                         win.connectWifi(ssid, "")
+                                                    } else {
+                                                        Qt.callLater(function() { wifiPwInput.forceActiveFocus() })
                                                     }
                                                 }
                                             }
@@ -1159,7 +1262,9 @@ ShellRoot {
 
                                 Rectangle {
                                     implicitWidth: segRow.implicitWidth + 6
-                                    height: 32
+                                    implicitHeight: 32
+                                    Layout.preferredWidth: implicitWidth
+                                    Layout.preferredHeight: 32
                                     radius: Theme.radiusControl
                                     color: Theme.bg
                                     border.color: Theme.border
@@ -1181,7 +1286,9 @@ ShellRoot {
                                                 readonly property bool active: win.diskMode === modelData.id
 
                                                 implicitWidth: segLabel.implicitWidth + 20
-                                                height: 26
+                                                implicitHeight: 26
+                                                Layout.preferredWidth: implicitWidth
+                                                Layout.preferredHeight: 26
                                                 radius: Theme.radiusInner
                                                 color: active ? Theme.surfaceAlt : "transparent"
 
@@ -1256,8 +1363,10 @@ ShellRoot {
                                             spacing: 12
 
                                             Rectangle {
-                                                width: 14
-                                                height: 14
+                                                implicitWidth: 14
+                                                implicitHeight: 14
+                                                Layout.preferredWidth: 14
+                                                Layout.preferredHeight: 14
                                                 radius: 7
                                                 color: "transparent"
                                                 border.color: selected ? Theme.fg : Theme.fgSubtle
@@ -1278,6 +1387,7 @@ ShellRoot {
                                                 spacing: 2
 
                                                 Text {
+                                                    Layout.fillWidth: true
                                                     text: String(modelData.model || modelData.name || dpath)
                                                     color: Theme.fg
                                                     font.family: Theme.fontSans
@@ -1287,17 +1397,21 @@ ShellRoot {
                                                 }
 
                                                 Text {
+                                                    Layout.fillWidth: true
                                                     text: dpath
                                                     color: Theme.fgMuted
                                                     font.family: Theme.fontMono
                                                     font.pixelSize: Theme.sizeXs
+                                                    elide: Text.ElideRight
                                                 }
                                             }
 
                                             Rectangle {
                                                 visible: String(modelData.transport || modelData.tran || "").length > 0
                                                 implicitWidth: tranLabel.implicitWidth + 12
-                                                height: 20
+                                                implicitHeight: 20
+                                                Layout.preferredWidth: implicitWidth
+                                                Layout.preferredHeight: 20
                                                 radius: Theme.radiusInner
                                                 color: Theme.surface
                                                 border.color: Theme.border
@@ -1340,6 +1454,7 @@ ShellRoot {
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    Layout.preferredWidth: 0
                                     Layout.fillHeight: true
                                     spacing: 6
 
@@ -1423,6 +1538,7 @@ ShellRoot {
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    Layout.preferredWidth: 0
                                     Layout.fillHeight: true
                                     spacing: 6
 
@@ -1538,6 +1654,7 @@ ShellRoot {
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    Layout.preferredWidth: 0
                                     Layout.alignment: Qt.AlignTop
                                     spacing: 10
 
@@ -1545,19 +1662,43 @@ ShellRoot {
                                         Layout.fillWidth: true
                                         spacing: 4
 
-                                        Text {
-                                            text: "Hostname"
-                                            color: Theme.fgMuted
-                                            font.family: Theme.fontSans
-                                            font.pixelSize: Theme.sizeXs
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 16
+                                            implicitHeight: 16
+                                            spacing: 8
+
+                                            Text {
+                                                text: "Hostname"
+                                                color: Theme.fgMuted
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: Theme.sizeXs
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: 16
+                                                implicitHeight: 16
+                                                horizontalAlignment: Text.AlignRight
+                                                verticalAlignment: Text.AlignVCenter
+                                                elide: Text.ElideRight
+                                                opacity: win.hostnameInvalid() ? 1.0 : 0.0
+                                                text: win.hostnameValue.trim().length === 0 ? "Required" : "Letters, numbers, or -"
+                                                color: Theme.danger
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: Theme.sizeXs
+                                            }
                                         }
 
                                         Rectangle {
                                             Layout.fillWidth: true
-                                            height: 34
+                                            implicitHeight: 34
+                                            Layout.preferredHeight: 34
                                             radius: Theme.radiusControl
                                             color: Theme.bg
-                                            border.color: hostnameInput.activeFocus ? Theme.borderFocus : Theme.border
+                                            border.color: win.hostnameInvalid()
+                                                ? Theme.danger
+                                                : (hostnameInput.activeFocus ? Theme.borderFocus : Theme.border)
                                             border.width: Theme.borderWidth
 
                                             TextInput {
@@ -1572,10 +1713,27 @@ ShellRoot {
                                                 font.family: Theme.fontSans
                                                 font.pixelSize: Theme.fontSize
                                                 clip: true
-                                                text: win.hostnameValue
-                                                activeFocusOnTab: true
+                                                activeFocusOnTab: stepAccount.visible
                                                 KeyNavigation.tab: usernameInput
+                                                Component.onCompleted: text = win.hostnameValue
                                                 onTextEdited: win.hostnameValue = text
+                                                Keys.onReturnPressed: function(event) {
+                                                    event.accepted = true
+                                                    usernameInput.forceActiveFocus()
+                                                }
+                                                Keys.onEnterPressed: function(event) {
+                                                    event.accepted = true
+                                                    usernameInput.forceActiveFocus()
+                                                }
+
+                                                Connections {
+                                                    target: win
+                                                    function onHostnameValueChanged() {
+                                                        if (hostnameInput.text !== win.hostnameValue) {
+                                                            hostnameInput.text = win.hostnameValue
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1584,19 +1742,43 @@ ShellRoot {
                                         Layout.fillWidth: true
                                         spacing: 4
 
-                                        Text {
-                                            text: "Username"
-                                            color: Theme.fgMuted
-                                            font.family: Theme.fontSans
-                                            font.pixelSize: Theme.sizeXs
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 16
+                                            implicitHeight: 16
+                                            spacing: 8
+
+                                            Text {
+                                                text: "Username"
+                                                color: Theme.fgMuted
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: Theme.sizeXs
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: 16
+                                                implicitHeight: 16
+                                                horizontalAlignment: Text.AlignRight
+                                                verticalAlignment: Text.AlignVCenter
+                                                elide: Text.ElideRight
+                                                opacity: win.usernameInvalid() ? 1.0 : 0.0
+                                                text: "Lowercase a-z, 0-9, _ or -"
+                                                color: Theme.danger
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: Theme.sizeXs
+                                            }
                                         }
 
                                         Rectangle {
                                             Layout.fillWidth: true
-                                            height: 34
+                                            implicitHeight: 34
+                                            Layout.preferredHeight: 34
                                             radius: Theme.radiusControl
                                             color: Theme.bg
-                                            border.color: usernameInput.activeFocus ? Theme.borderFocus : Theme.border
+                                            border.color: win.usernameInvalid()
+                                                ? Theme.danger
+                                                : (usernameInput.activeFocus ? Theme.borderFocus : Theme.border)
                                             border.width: Theme.borderWidth
 
                                             TextInput {
@@ -1611,11 +1793,28 @@ ShellRoot {
                                                 font.family: Theme.fontSans
                                                 font.pixelSize: Theme.fontSize
                                                 clip: true
-                                                text: win.usernameValue
-                                                activeFocusOnTab: true
+                                                activeFocusOnTab: stepAccount.visible
                                                 KeyNavigation.tab: passwordInput
                                                 KeyNavigation.backtab: hostnameInput
+                                                Component.onCompleted: text = win.usernameValue
                                                 onTextEdited: win.usernameValue = text
+                                                Keys.onReturnPressed: function(event) {
+                                                    event.accepted = true
+                                                    passwordInput.forceActiveFocus()
+                                                }
+                                                Keys.onEnterPressed: function(event) {
+                                                    event.accepted = true
+                                                    passwordInput.forceActiveFocus()
+                                                }
+
+                                                Connections {
+                                                    target: win
+                                                    function onUsernameValueChanged() {
+                                                        if (usernameInput.text !== win.usernameValue) {
+                                                            usernameInput.text = win.usernameValue
+                                                        }
+                                                    }
+                                                }
 
                                                 Text {
                                                     anchors.fill: parent
@@ -1635,6 +1834,9 @@ ShellRoot {
                                         spacing: 4
 
                                         Text {
+                                            Layout.preferredHeight: 16
+                                            implicitHeight: 16
+                                            verticalAlignment: Text.AlignVCenter
                                             text: "Password"
                                             color: Theme.fgMuted
                                             font.family: Theme.fontSans
@@ -1643,7 +1845,8 @@ ShellRoot {
 
                                         Rectangle {
                                             Layout.fillWidth: true
-                                            height: 34
+                                            implicitHeight: 34
+                                            Layout.preferredHeight: 34
                                             radius: Theme.radiusControl
                                             color: Theme.bg
                                             border.color: passwordInput.activeFocus ? Theme.borderFocus : Theme.border
@@ -1662,11 +1865,28 @@ ShellRoot {
                                                 font.pixelSize: Theme.fontSize
                                                 echoMode: TextInput.Password
                                                 clip: true
-                                                text: win.passwordValue
-                                                activeFocusOnTab: true
+                                                activeFocusOnTab: stepAccount.visible
                                                 KeyNavigation.tab: confirmInput
                                                 KeyNavigation.backtab: usernameInput
+                                                Component.onCompleted: text = win.passwordValue
                                                 onTextEdited: win.passwordValue = text
+                                                Keys.onReturnPressed: function(event) {
+                                                    event.accepted = true
+                                                    confirmInput.forceActiveFocus()
+                                                }
+                                                Keys.onEnterPressed: function(event) {
+                                                    event.accepted = true
+                                                    confirmInput.forceActiveFocus()
+                                                }
+
+                                                Connections {
+                                                    target: win
+                                                    function onPasswordValueChanged() {
+                                                        if (passwordInput.text !== win.passwordValue) {
+                                                            passwordInput.text = win.passwordValue
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1677,15 +1897,25 @@ ShellRoot {
 
                                         RowLayout {
                                             Layout.fillWidth: true
+                                            Layout.preferredHeight: 16
+                                            implicitHeight: 16
+                                            spacing: 8
+
                                             Text {
                                                 text: "Confirm password"
                                                 color: Theme.fgMuted
                                                 font.family: Theme.fontSans
                                                 font.pixelSize: Theme.sizeXs
                                             }
-                                            Item { Layout.fillWidth: true }
+
                                             Text {
-                                                visible: win.passwordMismatch()
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: 16
+                                                implicitHeight: 16
+                                                horizontalAlignment: Text.AlignRight
+                                                verticalAlignment: Text.AlignVCenter
+                                                elide: Text.ElideRight
+                                                opacity: win.passwordMismatch() ? 1.0 : 0.0
                                                 text: "Passwords do not match"
                                                 color: Theme.danger
                                                 font.family: Theme.fontSans
@@ -1695,7 +1925,8 @@ ShellRoot {
 
                                         Rectangle {
                                             Layout.fillWidth: true
-                                            height: 34
+                                            implicitHeight: 34
+                                            Layout.preferredHeight: 34
                                             radius: Theme.radiusControl
                                             color: Theme.bg
                                             border.color: win.passwordMismatch()
@@ -1716,11 +1947,32 @@ ShellRoot {
                                                 font.pixelSize: Theme.fontSize
                                                 echoMode: TextInput.Password
                                                 clip: true
-                                                text: win.confirmPasswordValue
-                                                activeFocusOnTab: true
+                                                activeFocusOnTab: stepAccount.visible
                                                 KeyNavigation.tab: tzFilterInput
                                                 KeyNavigation.backtab: passwordInput
+                                                Component.onCompleted: text = win.confirmPasswordValue
                                                 onTextEdited: win.confirmPasswordValue = text
+                                                Keys.onReturnPressed: function(event) {
+                                                    event.accepted = true
+                                                    if (win.canProceedFromStep(3)) {
+                                                        win.goNext()
+                                                    }
+                                                }
+                                                Keys.onEnterPressed: function(event) {
+                                                    event.accepted = true
+                                                    if (win.canProceedFromStep(3)) {
+                                                        win.goNext()
+                                                    }
+                                                }
+
+                                                Connections {
+                                                    target: win
+                                                    function onConfirmPasswordValueChanged() {
+                                                        if (confirmInput.text !== win.confirmPasswordValue) {
+                                                            confirmInput.text = win.confirmPasswordValue
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1728,6 +1980,7 @@ ShellRoot {
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    Layout.preferredWidth: 0
                                     Layout.fillHeight: true
                                     spacing: 10
 
@@ -1738,14 +1991,21 @@ ShellRoot {
 
                                         RowLayout {
                                             Layout.fillWidth: true
+                                            Layout.preferredHeight: 16
+                                            implicitHeight: 16
+                                            spacing: 8
+
                                             Text {
                                                 text: "Timezone"
                                                 color: Theme.fgMuted
                                                 font.family: Theme.fontSans
                                                 font.pixelSize: Theme.sizeXs
                                             }
-                                            Item { Layout.fillWidth: true }
+
                                             Text {
+                                                Layout.fillWidth: true
+                                                horizontalAlignment: Text.AlignRight
+                                                elide: Text.ElideRight
                                                 text: win.timezoneValue
                                                 color: Theme.fg
                                                 font.family: Theme.fontMono
@@ -1755,7 +2015,8 @@ ShellRoot {
 
                                         Rectangle {
                                             Layout.fillWidth: true
-                                            height: 30
+                                            implicitHeight: 30
+                                            Layout.preferredHeight: 30
                                             radius: Theme.radiusControl
                                             color: Theme.bg
                                             border.color: tzFilterInput.activeFocus ? Theme.borderFocus : Theme.border
@@ -1773,10 +2034,27 @@ ShellRoot {
                                                 font.family: Theme.fontSans
                                                 font.pixelSize: Theme.sizeSm
                                                 clip: true
-                                                text: win.timezoneFilter
-                                                activeFocusOnTab: true
+                                                activeFocusOnTab: stepAccount.visible
                                                 KeyNavigation.backtab: confirmInput
+                                                Component.onCompleted: text = win.timezoneFilter
                                                 onTextEdited: win.timezoneFilter = text
+                                                Keys.onReturnPressed: function(event) {
+                                                    event.accepted = true
+                                                    win.selectTopTimezone()
+                                                }
+                                                Keys.onEnterPressed: function(event) {
+                                                    event.accepted = true
+                                                    win.selectTopTimezone()
+                                                }
+
+                                                Connections {
+                                                    target: win
+                                                    function onTimezoneFilterChanged() {
+                                                        if (tzFilterInput.text !== win.timezoneFilter) {
+                                                            tzFilterInput.text = win.timezoneFilter
+                                                        }
+                                                    }
+                                                }
 
                                                 Text {
                                                     anchors.fill: parent
@@ -1820,6 +2098,9 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         anchors.left: parent.left
                                                         anchors.leftMargin: 8
+                                                        anchors.right: parent.right
+                                                        anchors.rightMargin: 8
+                                                        elide: Text.ElideRight
                                                         text: modelData
                                                         color: selected ? Theme.fg : Theme.fgMuted
                                                         font.family: Theme.fontMono
@@ -1951,6 +2232,8 @@ ShellRoot {
                                             readonly property bool checked: avail && win.isAppSelected(modelData.id)
 
                                             Layout.fillWidth: true
+                                            Layout.preferredWidth: 0
+                                            Layout.preferredHeight: 50
                                             implicitHeight: 50
                                             radius: Theme.radiusControl
                                             color: checked ? Theme.surfaceAlt : (appArea.containsMouse && avail ? Theme.surfaceHover : Theme.bg)
@@ -1967,8 +2250,10 @@ ShellRoot {
                                                 spacing: 10
 
                                                 Rectangle {
-                                                    width: 14
-                                                    height: 14
+                                                    implicitWidth: 14
+                                                    implicitHeight: 14
+                                                    Layout.preferredWidth: 14
+                                                    Layout.preferredHeight: 14
                                                     radius: Theme.radiusInner
                                                     color: checked ? Theme.fg : "transparent"
                                                     border.color: checked ? Theme.fg : Theme.fgSubtle
@@ -1990,6 +2275,7 @@ ShellRoot {
                                                     spacing: 1
 
                                                     Text {
+                                                        Layout.fillWidth: true
                                                         text: modelData.name
                                                         color: Theme.fg
                                                         font.family: Theme.fontSans
@@ -2010,7 +2296,9 @@ ShellRoot {
 
                                                 Rectangle {
                                                     implicitWidth: srcLabel.implicitWidth + 10
-                                                    height: 18
+                                                    implicitHeight: 18
+                                                    Layout.preferredWidth: implicitWidth
+                                                    Layout.preferredHeight: 18
                                                     radius: Theme.radiusInner
                                                     color: Theme.surface
                                                     border.color: Theme.border
@@ -2044,8 +2332,8 @@ ShellRoot {
                         ColumnLayout {
                             id: stepInstall
                             anchors.fill: parent
-                            anchors.margins: 24
-                            spacing: 14
+                            anchors.margins: 20
+                            spacing: 12
                             visible: win.currentStep === 5
 
                             ColumnLayout {
@@ -2126,7 +2414,7 @@ ShellRoot {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
-                                spacing: 12
+                                spacing: 6
                                 visible: win.installState !== "review"
 
                                 RowLayout {
@@ -2154,7 +2442,8 @@ ShellRoot {
 
                                 Rectangle {
                                     Layout.fillWidth: true
-                                    height: 4
+                                    implicitHeight: 4
+                                    Layout.preferredHeight: 4
                                     radius: 2
                                     color: Theme.surfaceAlt
                                     clip: true
@@ -2171,7 +2460,7 @@ ShellRoot {
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
-                                    spacing: 6
+                                    spacing: 2
 
                                     Repeater {
                                         model: win.installSteps
@@ -2179,10 +2468,12 @@ ShellRoot {
                                         delegate: RowLayout {
                                             required property var modelData
                                             Layout.fillWidth: true
-                                            spacing: 10
+                                            Layout.preferredHeight: 16
+                                            implicitHeight: 16
+                                            spacing: 8
 
                                             Text {
-                                                Layout.preferredWidth: 16
+                                                Layout.preferredWidth: 14
                                                 text: modelData.status === "done"
                                                     ? "+"
                                                     : (modelData.status === "error" ? "!" : (modelData.status === "running" ? ">" : "."))
@@ -2190,7 +2481,7 @@ ShellRoot {
                                                     ? Theme.success
                                                     : (modelData.status === "error" ? Theme.danger : (modelData.status === "running" ? Theme.fg : Theme.fgSubtle))
                                                 font.family: Theme.fontMono
-                                                font.pixelSize: Theme.sizeSm
+                                                font.pixelSize: Theme.sizeXs
                                                 font.weight: Font.Bold
                                             }
 
@@ -2199,12 +2490,13 @@ ShellRoot {
                                                 text: modelData.label
                                                 color: modelData.status === "pending" ? Theme.fgSubtle : Theme.fg
                                                 font.family: Theme.fontSans
-                                                font.pixelSize: Theme.sizeSm
+                                                font.pixelSize: Theme.sizeXs
+                                                elide: Text.ElideRight
                                             }
 
                                             Text {
                                                 text: modelData.status
-                                                color: Theme.fgSubtle
+                                                color: modelData.status === "error" ? Theme.danger : Theme.fgSubtle
                                                 font.family: Theme.fontMono
                                                 font.pixelSize: Theme.sizeXs
                                             }
@@ -2219,17 +2511,34 @@ ShellRoot {
                                     color: Theme.warning
                                     font.family: Theme.fontSans
                                     font.pixelSize: Theme.sizeXs
-                                    wrapMode: Text.WordWrap
+                                    maximumLineCount: 1
+                                    elide: Text.ElideRight
                                 }
 
-                                Text {
+                                Rectangle {
                                     visible: win.installError.length > 0
                                     Layout.fillWidth: true
-                                    text: win.installError
-                                    color: Theme.danger
-                                    font.family: Theme.fontMono
-                                    font.pixelSize: Theme.sizeXs
-                                    wrapMode: Text.WordWrap
+                                    Layout.maximumHeight: 64
+                                    Layout.preferredHeight: Math.min(64, installErrorText.implicitHeight + 14)
+                                    implicitHeight: Math.min(64, installErrorText.implicitHeight + 14)
+                                    radius: Theme.radiusInner
+                                    color: Theme.bg
+                                    border.color: Theme.danger
+                                    border.width: Theme.borderWidth
+                                    clip: true
+
+                                    Text {
+                                        id: installErrorText
+                                        anchors.fill: parent
+                                        anchors.margins: 7
+                                        text: win.installError
+                                        color: Theme.danger
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: Theme.sizeXs
+                                        wrapMode: Text.Wrap
+                                        maximumLineCount: 3
+                                        elide: Text.ElideRight
+                                    }
                                 }
 
                                 RowLayout {
@@ -2237,7 +2546,9 @@ ShellRoot {
 
                                     Rectangle {
                                         implicitWidth: logToggleLabel.implicitWidth + 16
-                                        height: 24
+                                        implicitHeight: 24
+                                        Layout.preferredWidth: implicitWidth
+                                        Layout.preferredHeight: 24
                                         radius: Theme.radiusInner
                                         color: logToggleArea.containsMouse ? Theme.surfaceAlt : "transparent"
                                         border.color: Theme.border
@@ -2267,6 +2578,7 @@ ShellRoot {
                                 Rectangle {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
+                                    Layout.minimumHeight: 100
                                     visible: win.showLogs
                                     radius: Theme.radiusControl
                                     color: Theme.bg
@@ -2305,6 +2617,7 @@ ShellRoot {
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 56
+                        implicitHeight: 56
                         color: "transparent"
                         visible: win.currentStep > 0
 
@@ -2323,9 +2636,11 @@ ShellRoot {
                             spacing: 10
 
                             Rectangle {
-                                visible: win.installState === "review"
+                                visible: win.installState === "review" || win.installState === "error"
                                 implicitWidth: 76
-                                height: 32
+                                implicitHeight: 32
+                                Layout.preferredWidth: 76
+                                Layout.preferredHeight: 32
                                 radius: Theme.radiusControl
                                 color: backArea.containsMouse ? Theme.surfaceAlt : "transparent"
                                 border.color: Theme.border
@@ -2355,7 +2670,9 @@ ShellRoot {
                             Rectangle {
                                 visible: win.currentStep === 1 && !win.networkOnline && win.installState === "review"
                                 implicitWidth: 76
-                                height: 32
+                                implicitHeight: 32
+                                Layout.preferredWidth: 76
+                                Layout.preferredHeight: 32
                                 radius: Theme.radiusControl
                                 color: skipArea.containsMouse ? Theme.surfaceAlt : "transparent"
                                 border.color: Theme.border
@@ -2383,21 +2700,26 @@ ShellRoot {
                                 readonly property bool enabledStep: win.canProceedFromStep(win.currentStep)
                                 readonly property bool primaryLook: win.currentStep !== 1 || win.networkOnline
                                 implicitWidth: 108
-                                height: 32
+                                implicitHeight: 32
+                                Layout.preferredWidth: 108
+                                Layout.preferredHeight: 32
                                 radius: Theme.radiusControl
-                                color: primaryLook
-                                    ? (nextArea.containsMouse && enabledStep ? "#ffffff" : Theme.fg)
-                                    : (nextArea.containsMouse ? Theme.surfaceAlt : Theme.bg)
-                                border.color: primaryLook ? "transparent" : Theme.border
+                                color: !enabledStep
+                                    ? Theme.surfaceAlt
+                                    : (primaryLook
+                                        ? (nextArea.containsMouse ? "#ffffff" : Theme.fg)
+                                        : (nextArea.containsMouse ? Theme.surfaceAlt : Theme.bg))
+                                border.color: (!enabledStep || !primaryLook) ? Theme.border : "transparent"
                                 border.width: Theme.borderWidth
-                                opacity: enabledStep ? 1.0 : 0.35
 
                                 Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: "Continue"
-                                    color: parent.primaryLook ? Theme.onAccent : Theme.fg
+                                    color: !parent.enabledStep
+                                        ? Theme.fgSubtle
+                                        : (parent.primaryLook ? Theme.onAccent : Theme.fg)
                                     font.family: Theme.fontSans
                                     font.pixelSize: Theme.sizeSm
                                     font.weight: Font.Medium
@@ -2415,17 +2737,24 @@ ShellRoot {
 
                             Rectangle {
                                 visible: win.currentStep === 5 && win.installState === "review"
+                                readonly property bool canInstall: win.canProceedFromStep(2) && win.canProceedFromStep(3)
                                 implicitWidth: 132
-                                height: 32
+                                implicitHeight: 32
+                                Layout.preferredWidth: 132
+                                Layout.preferredHeight: 32
                                 radius: Theme.radiusControl
-                                color: installBtnArea.containsMouse ? "#ffffff" : Theme.fg
+                                color: !canInstall
+                                    ? Theme.surfaceAlt
+                                    : (installBtnArea.containsMouse ? "#ffffff" : Theme.fg)
+                                border.color: !canInstall ? Theme.border : "transparent"
+                                border.width: Theme.borderWidth
 
                                 Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: "Install Veyra"
-                                    color: Theme.onAccent
+                                    color: parent.canInstall ? Theme.onAccent : Theme.fgSubtle
                                     font.family: Theme.fontSans
                                     font.pixelSize: Theme.sizeSm
                                     font.weight: Font.Medium
@@ -2435,7 +2764,8 @@ ShellRoot {
                                     id: installBtnArea
                                     anchors.fill: parent
                                     hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
+                                    enabled: parent.canInstall
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                                     onClicked: win.startInstall()
                                 }
                             }
@@ -2443,7 +2773,9 @@ ShellRoot {
                             Rectangle {
                                 visible: win.installState === "error"
                                 implicitWidth: 112
-                                height: 32
+                                implicitHeight: 32
+                                Layout.preferredWidth: 112
+                                Layout.preferredHeight: 32
                                 radius: Theme.radiusControl
                                 color: openTermArea.containsMouse ? Theme.surfaceAlt : "transparent"
                                 border.color: Theme.border
@@ -2469,7 +2801,9 @@ ShellRoot {
                             Rectangle {
                                 visible: win.installState === "error"
                                 implicitWidth: 88
-                                height: 32
+                                implicitHeight: 32
+                                Layout.preferredWidth: 88
+                                Layout.preferredHeight: 32
                                 radius: Theme.radiusControl
                                 color: retryArea.containsMouse ? "#ffffff" : Theme.fg
 
@@ -2494,7 +2828,9 @@ ShellRoot {
                             Rectangle {
                                 visible: win.installState === "done"
                                 implicitWidth: 120
-                                height: 32
+                                implicitHeight: 32
+                                Layout.preferredWidth: 120
+                                Layout.preferredHeight: 32
                                 radius: Theme.radiusControl
                                 color: rebootNowArea.containsMouse ? "#ffffff" : Theme.fg
 
@@ -2537,7 +2873,9 @@ ShellRoot {
                     delegate: Rectangle {
                         required property var modelData
                         implicitWidth: cornerLabel.implicitWidth + 14
-                        height: 26
+                        implicitHeight: 26
+                        Layout.preferredWidth: implicitWidth
+                        Layout.preferredHeight: 26
                         radius: Theme.radiusControl
                         color: cornerArea.containsMouse ? Theme.surface : "transparent"
                         border.color: cornerArea.containsMouse ? Theme.border : "transparent"
