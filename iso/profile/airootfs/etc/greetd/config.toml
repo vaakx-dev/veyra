@@ -1,0 +1,6 @@
+[terminal]
+vt = 1
+
+[default_session]
+command = "niri -- quickshell -p /opt/veyra/shell/greeter/greeter.qml"
+user = "greeter"
