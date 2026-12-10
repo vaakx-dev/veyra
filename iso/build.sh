@@ -38,7 +38,9 @@ REQUIRED_PROFILE_FILES=(
 
 REQUIRED_EXTRA_FILES=(
   "iso/live-niri.kdl"
-  "shell/onboarding/Onboarding.qml"
+  "iso/live-session.sh"
+  "shell/Onboarding.qml"
+  "shell/Greeter.qml"
 )
 
 usage() {
@@ -150,15 +152,17 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
     printf '[dry-run] cp -a %q %q\n' "${REPO_ROOT}/${dir}" "${STAGING_PROFILE}/airootfs/opt/veyra/${dir}"
   done
   printf '[dry-run] cp -a %q %q\n' "${SCRIPT_DIR}/live-niri.kdl" "${STAGING_PROFILE}/airootfs/opt/veyra/iso/live-niri.kdl"
+  printf '[dry-run] cp -a %q %q\n' "${SCRIPT_DIR}/live-session.sh" "${STAGING_PROFILE}/airootfs/opt/veyra/iso/live-session.sh"
   printf '[dry-run] ln -sfn /usr/share/zoneinfo/UTC %q\n' "${STAGING_PROFILE}/airootfs/etc/localtime"
   printf '[dry-run] ln -sfn /dev/null %q\n' "${STAGING_PROFILE}/airootfs/etc/systemd/system/systemd-firstboot.service"
   printf '[dry-run] ln -sfn /usr/lib/systemd/system/NetworkManager.service %q\n' "${STAGING_PROFILE}/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
   printf '[dry-run] ln -sfn /usr/lib/systemd/system/iwd.service %q\n' "${STAGING_PROFILE}/airootfs/etc/systemd/system/multi-user.target.wants/iwd.service"
   printf '[dry-run] ln -sfn /opt/veyra/cli/veyra %q\n' "${STAGING_PROFILE}/airootfs/usr/local/bin/veyra"
   printf '[dry-run] ln -sfn /opt/veyra/installer/veyra_install.py %q\n' "${STAGING_PROFILE}/airootfs/usr/local/bin/veyra-install"
-  printf '[dry-run] chmod 755 %q %q\n' \
+  printf '[dry-run] chmod 755 %q %q %q\n' \
     "${STAGING_PROFILE}/airootfs/opt/veyra/cli/veyra" \
-    "${STAGING_PROFILE}/airootfs/opt/veyra/installer/veyra_install.py"
+    "${STAGING_PROFILE}/airootfs/opt/veyra/installer/veyra_install.py" \
+    "${STAGING_PROFILE}/airootfs/opt/veyra/iso/live-session.sh"
   if [[ -n "${LOCAL_REPO_DIR}" ]]; then
     printf '[dry-run] append [veyra-local] (file://%s) to %q\n' "${LOCAL_REPO_DIR}" "${STAGING_PROFILE}/pacman.conf"
     printf '[dry-run] cp -a %q/. %q/\n' "${LOCAL_REPO_DIR}" "${STAGING_PROFILE}/airootfs/opt/veyra/repo"
@@ -192,6 +196,7 @@ for dir in "${PAYLOAD_DIRS[@]}"; do
 done
 
 cp -a "${SCRIPT_DIR}/live-niri.kdl" "${STAGING_PROFILE}/airootfs/opt/veyra/iso/live-niri.kdl"
+cp -a "${SCRIPT_DIR}/live-session.sh" "${STAGING_PROFILE}/airootfs/opt/veyra/iso/live-session.sh"
 
 ln -sfn /usr/share/zoneinfo/UTC "${STAGING_PROFILE}/airootfs/etc/localtime"
 ln -sfn /dev/null "${STAGING_PROFILE}/airootfs/etc/systemd/system/systemd-firstboot.service"
@@ -202,7 +207,8 @@ ln -sfn /opt/veyra/cli/veyra "${STAGING_PROFILE}/airootfs/usr/local/bin/veyra"
 ln -sfn /opt/veyra/installer/veyra_install.py "${STAGING_PROFILE}/airootfs/usr/local/bin/veyra-install"
 chmod 755 \
   "${STAGING_PROFILE}/airootfs/opt/veyra/cli/veyra" \
-  "${STAGING_PROFILE}/airootfs/opt/veyra/installer/veyra_install.py"
+  "${STAGING_PROFILE}/airootfs/opt/veyra/installer/veyra_install.py" \
+  "${STAGING_PROFILE}/airootfs/opt/veyra/iso/live-session.sh"
 
 if [[ -n "${LOCAL_REPO_DIR}" ]]; then
   ABS_LOCAL_REPO="$(cd "${LOCAL_REPO_DIR}" && pwd)"

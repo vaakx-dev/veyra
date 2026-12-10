@@ -7,8 +7,8 @@ import Quickshell.Io
 Singleton {
     id: cfg
 
-    readonly property string homeDir: Quickshell.env("HOME") || ""
-    readonly property string defaultPath: Qt.resolvedUrl("../../config/veyra/config.json").toString().replace(/^file:\/\//, "")
+    readonly property string homeDir: Quickshell.env("HOME") || "/root"
+    readonly property string defaultPath: Quickshell.env("VEYRA_DEFAULT_CONFIG") || "/opt/veyra/config/veyra/config.json"
     readonly property string userDir: expandHome(Quickshell.env("VEYRA_CONFIG_DIR") || (homeDir + "/.config/veyra"))
     readonly property string userPath: userDir + "/config.json"
 

@@ -169,7 +169,7 @@ PanelWindow {
     implicitWidth: 288
     implicitHeight: body.implicitHeight + Theme.panelPadding * 2
     color: "transparent"
-    WlrLayerShell.keyboardFocus: open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
     FocusScope {
         id: focusScope

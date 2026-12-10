@@ -58,7 +58,7 @@ PanelWindow {
     visible: open
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
-    WlrLayerShell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     Timer {
         interval: 3000

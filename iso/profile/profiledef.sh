@@ -20,4 +20,5 @@ file_permissions=(
   ["/root"]="0:0:750"
   ["/opt/veyra/cli/veyra"]="0:0:755"
   ["/opt/veyra/installer/veyra_install.py"]="0:0:755"
+  ["/opt/veyra/iso/live-session.sh"]="0:0:755"
 )

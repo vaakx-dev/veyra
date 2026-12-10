@@ -191,7 +191,7 @@ def render_greetd_config() -> str:
         "vt = 1\n"
         "\n"
         "[default_session]\n"
-        'command = "niri -- quickshell -p /opt/veyra/shell/greeter/greeter.qml"\n'
+        'command = "niri -- quickshell -p /opt/veyra/shell/Greeter.qml"\n'
         'user = "greeter"\n'
     )
 

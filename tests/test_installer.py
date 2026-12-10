@@ -479,7 +479,7 @@ class TestInstallerEndToEnd(unittest.TestCase):
         self.assertIn("/mnt/boot/limine/limine.conf", plan["files_to_write"])
         self.assertIn("/mnt/etc/greetd/config.toml", plan["files_to_write"])
         self.assertIn(
-            "/opt/veyra/shell/greeter/greeter.qml",
+            "/opt/veyra/shell/Greeter.qml",
             plan["files_to_write"]["/mnt/etc/greetd/config.toml"],
         )
         self.assertIn("Windows Boot Manager", plan["bootloader"]["limine_conf"])

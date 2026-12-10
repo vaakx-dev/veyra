@@ -7,8 +7,8 @@ import Quickshell.Io
 Singleton {
     id: theme
 
-    readonly property string homeDir: Quickshell.env("HOME") || ""
-    readonly property string defaultPath: Qt.resolvedUrl("../../config/veyra/theme.json").toString().replace(/^file:\/\//, "")
+    readonly property string homeDir: Quickshell.env("HOME") || "/root"
+    readonly property string defaultPath: Quickshell.env("VEYRA_DEFAULT_THEME") || "/opt/veyra/config/veyra/theme.json"
     readonly property string userDir: expandHome(Quickshell.env("VEYRA_CONFIG_DIR") || (homeDir + "/.config/veyra"))
     readonly property string userPath: userDir + "/theme.json"
 

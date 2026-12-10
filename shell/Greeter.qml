@@ -4,7 +4,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Greetd
 import Quickshell.Wayland
-import "../config"
+import "./config"
 
 ShellRoot {
     id: greeterRoot
@@ -19,7 +19,7 @@ ShellRoot {
             right: true
         }
         color: Theme.bg
-        WlrLayerShell.keyboardFocus: WlrKeyboardFocus.Exclusive
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
         property string currentTime: Qt.formatTime(new Date(), "HH:mm")
         property string currentDate: Qt.formatDate(new Date(), "dddd, d MMMM")

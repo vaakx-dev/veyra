@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
-import "../config"
+import "./config"
 
 ShellRoot {
     id: onboardingRoot
@@ -18,7 +18,7 @@ ShellRoot {
             right: true
         }
         color: Theme.bg
-        WlrLayerShell.keyboardFocus: WlrKeyboardFocus.Exclusive
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
         readonly property var stepNames: ["Welcome", "Network", "Disk", "Account", "Apps", "Install"]
         property int currentStep: 0
@@ -2397,7 +2397,7 @@ ShellRoot {
                                 Text {
                                     anchors.centerIn: parent
                                     text: "Continue"
-                                    color: primaryLook ? Theme.onAccent : Theme.fg
+                                    color: parent.primaryLook ? Theme.onAccent : Theme.fg
                                     font.family: Theme.fontSans
                                     font.pixelSize: Theme.sizeSm
                                     font.weight: Font.Medium
