@@ -5,6 +5,7 @@ import Quickshell.Io
 import Quickshell.Services.Greetd
 import Quickshell.Wayland
 import "./config"
+import "./ui" as Ui
 
 ShellRoot {
     id: greeterRoot
@@ -52,7 +53,7 @@ ShellRoot {
             echoResponse = false
             pendingPassword = ""
             if (clearPassword) {
-                passInput.text = ""
+                passField.setText("")
             }
         }
 
@@ -63,25 +64,25 @@ ShellRoot {
             resetAuthState(true)
             statusError = false
             statusMessage = ""
-            if (userInput.text.trim().length > 0) {
-                passInput.forceActiveFocus()
+            if (userField.text.trim().length > 0) {
+                passField.inputItem.forceActiveFocus()
             } else {
-                userInput.forceActiveFocus()
+                userField.inputItem.forceActiveFocus()
             }
         }
 
         function submitLogin() {
-            const username = userInput.text.trim()
+            const username = userField.text.trim()
             if (username.length === 0) {
                 statusError = true
                 statusMessage = "Enter a username."
-                userInput.forceActiveFocus()
+                userField.inputItem.forceActiveFocus()
                 return
             }
 
             if (awaitingResponse) {
-                const answer = passInput.text
-                passInput.text = ""
+                const answer = passField.text
+                passField.setText("")
                 awaitingResponse = false
                 statusError = false
                 statusMessage = "Verifying..."
@@ -94,11 +95,15 @@ ShellRoot {
             authenticating = true
             awaitingResponse = false
             echoResponse = false
-            pendingPassword = passInput.text
-            passInput.text = ""
+            pendingPassword = passField.text
+            passField.setText("")
             statusError = false
             statusMessage = "Authenticating " + username + "..."
             Greetd.createSession(username)
+        }
+
+        Component.onCompleted: {
+            Qt.callLater(function() { userField.inputItem.forceActiveFocus() })
         }
 
         FileView {
@@ -120,7 +125,7 @@ ShellRoot {
                     greeterWindow.statusError = true
                     greeterWindow.statusMessage = message && message.length > 0 ? message : "Authentication failed."
                     greeterWindow.resetAuthState(true)
-                    passInput.forceActiveFocus()
+                    passField.inputItem.forceActiveFocus()
                     return
                 }
 
@@ -135,7 +140,7 @@ ShellRoot {
                     greeterWindow.echoResponse = echoResponse
                     greeterWindow.statusError = false
                     greeterWindow.statusMessage = message && message.length > 0 ? message : "Enter password."
-                    passInput.forceActiveFocus()
+                    passField.inputItem.forceActiveFocus()
                     return
                 }
 
@@ -157,7 +162,7 @@ ShellRoot {
                 greeterWindow.resetAuthState(true)
                 greeterWindow.statusError = true
                 greeterWindow.statusMessage = error ? String(error) : "Authentication failed. Try again."
-                passInput.forceActiveFocus()
+                passField.inputItem.forceActiveFocus()
             }
         }
 
@@ -251,136 +256,56 @@ ShellRoot {
                             }
                         }
 
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 36
-                            radius: Theme.radiusControl
-                            color: Theme.surfaceAlt
-                            border.color: userInput.activeFocus ? Theme.borderFocus : "transparent"
-                            border.width: Theme.borderWidth
-
-                            Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.left: parent.left
-                                anchors.leftMargin: 10
-                                text: "Username"
-                                color: Theme.fgMuted
-                                font.family: Theme.fontSans
-                                font.pixelSize: Theme.fontSize
-                                visible: userInput.text.length === 0
-                            }
-
-                            TextInput {
-                                id: userInput
-                                anchors.fill: parent
-                                anchors.leftMargin: 10
-                                anchors.rightMargin: 10
-                                verticalAlignment: TextInput.AlignVCenter
-                                color: Theme.fg
-                                selectionColor: Theme.accent
-                                selectedTextColor: Theme.onAccent
-                                font.family: Theme.fontSans
-                                font.pixelSize: Theme.fontSize
-                                enabled: !greeterWindow.authenticating
-                                text: Quickshell.env("USER") || ""
-                                focus: true
-                                KeyNavigation.tab: passInput
-                                onTextChanged: {
-                                    if (greeterWindow.statusError) {
-                                        greeterWindow.statusError = false
-                                        greeterWindow.statusMessage = ""
-                                    }
+                        Ui.TextField {
+                            id: userField
+                            showHeader: false
+                            placeholder: "Username"
+                            value: Quickshell.env("USER") || ""
+                            fieldHeight: 36
+                            fillColor: Theme.surfaceAlt
+                            idleBorderColor: "transparent"
+                            inputEnabled: !greeterWindow.authenticating
+                            tabTarget: passField.inputItem
+                            onEdited: {
+                                if (greeterWindow.statusError) {
+                                    greeterWindow.statusError = false
+                                    greeterWindow.statusMessage = ""
                                 }
-                                onAccepted: passInput.forceActiveFocus()
                             }
+                            onAccepted: passField.inputItem.forceActiveFocus()
                         }
 
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 36
-                            radius: Theme.radiusControl
-                            color: Theme.surfaceAlt
-                            border.color: greeterWindow.statusError
-                                ? Theme.danger
-                                : (passInput.activeFocus ? Theme.borderFocus : "transparent")
-                            border.width: Theme.borderWidth
-
-                            Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.left: parent.left
-                                anchors.leftMargin: 10
-                                text: "Password"
-                                color: Theme.fgMuted
-                                font.family: Theme.fontSans
-                                font.pixelSize: Theme.fontSize
-                                visible: passInput.text.length === 0
-                            }
-
-                            TextInput {
-                                id: passInput
-                                anchors.fill: parent
-                                anchors.leftMargin: 10
-                                anchors.rightMargin: 10
-                                verticalAlignment: TextInput.AlignVCenter
-                                echoMode: greeterWindow.echoResponse ? TextInput.Normal : TextInput.Password
-                                color: Theme.fg
-                                selectionColor: Theme.accent
-                                selectedTextColor: Theme.onAccent
-                                font.family: Theme.fontSans
-                                font.pixelSize: Theme.fontSize
-                                enabled: !greeterWindow.authenticating || greeterWindow.awaitingResponse
-                                KeyNavigation.tab: signInButton
-                                KeyNavigation.backtab: userInput
-                                onTextChanged: {
-                                    if (greeterWindow.statusError && text.length > 0) {
-                                        greeterWindow.statusError = false
-                                        greeterWindow.statusMessage = ""
-                                    }
+                        Ui.TextField {
+                            id: passField
+                            showHeader: false
+                            placeholder: "Password"
+                            echoMode: greeterWindow.echoResponse ? TextInput.Normal : TextInput.Password
+                            fieldHeight: 36
+                            fillColor: Theme.surfaceAlt
+                            idleBorderColor: "transparent"
+                            hasError: greeterWindow.statusError
+                            inputEnabled: !greeterWindow.authenticating || greeterWindow.awaitingResponse
+                            tabTarget: signInButton
+                            backtabTarget: userField.inputItem
+                            onEdited: function(nextText) {
+                                if (greeterWindow.statusError && nextText.length > 0) {
+                                    greeterWindow.statusError = false
+                                    greeterWindow.statusMessage = ""
                                 }
-                                onAccepted: greeterWindow.submitLogin()
                             }
+                            onAccepted: greeterWindow.submitLogin()
                         }
 
-                        Rectangle {
+                        Ui.Button {
                             id: signInButton
                             Layout.fillWidth: true
-                            height: 34
-                            radius: Theme.radiusControl
-                            color: Theme.fg
-                            opacity: greeterWindow.authenticating && !greeterWindow.awaitingResponse
-                                ? 0.5
-                                : (signInArea.containsMouse ? 0.88 : 1.0)
-                            border.color: signInButton.activeFocus ? Theme.borderFocus : "transparent"
-                            border.width: Theme.borderWidth
-                            activeFocusOnTab: true
+                            Layout.preferredHeight: 34
+                            variant: "primary"
+                            text: greeterWindow.authenticating && !greeterWindow.awaitingResponse ? "..." : "Sign in"
+                            enabled: !(greeterWindow.authenticating && !greeterWindow.awaitingResponse)
                             KeyNavigation.tab: rescueToggle
-                            KeyNavigation.backtab: passInput
-
-                            Behavior on opacity { NumberAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                            Keys.onReturnPressed: greeterWindow.submitLogin()
-                            Keys.onSpacePressed: greeterWindow.submitLogin()
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: greeterWindow.authenticating && !greeterWindow.awaitingResponse ? "..." : "Sign in"
-                                color: Theme.onAccent
-                                font.family: Theme.fontSans
-                                font.pixelSize: Theme.sizeSm
-                                font.weight: Font.Medium
-                            }
-
-                            MouseArea {
-                                id: signInArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: greeterWindow.submitLogin()
-                            }
+                            KeyNavigation.backtab: passField.inputItem
+                            onClicked: greeterWindow.submitLogin()
                         }
 
                         Text {
@@ -412,7 +337,7 @@ ShellRoot {
                     : (greeterWindow.rescueMode ? Theme.border : "transparent")
                 border.width: Theme.borderWidth
                 activeFocusOnTab: true
-                KeyNavigation.tab: Config.greeterShowPowerActions ? rebootButton : userInput
+                KeyNavigation.tab: Config.greeterShowPowerActions ? rebootButton : userField.inputItem
                 KeyNavigation.backtab: signInButton
 
                 Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
@@ -459,74 +384,24 @@ ShellRoot {
                 spacing: 4
                 visible: Config.greeterShowPowerActions
 
-                Rectangle {
+                Ui.Button {
                     id: rebootButton
-                    implicitWidth: rebootLabel.implicitWidth + 14
-                    height: 26
-                    radius: Theme.radiusControl
-                    color: rebootArea.containsMouse ? Theme.surface : "transparent"
-                    border.color: rebootButton.activeFocus ? Theme.borderFocus : "transparent"
-                    border.width: Theme.borderWidth
-                    activeFocusOnTab: true
+                    variant: "ghost"
+                    compact: true
+                    text: "Reboot"
                     KeyNavigation.tab: poweroffButton
                     KeyNavigation.backtab: rescueToggle
-
-                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                    Keys.onReturnPressed: Quickshell.execDetached(["systemctl", "reboot"])
-                    Keys.onSpacePressed: Quickshell.execDetached(["systemctl", "reboot"])
-
-                    Text {
-                        id: rebootLabel
-                        anchors.centerIn: parent
-                        text: "Reboot"
-                        color: rebootArea.containsMouse ? Theme.fg : Theme.fgMuted
-                        font.family: Theme.fontSans
-                        font.pixelSize: Theme.sizeXs
-                    }
-
-                    MouseArea {
-                        id: rebootArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: Quickshell.execDetached(["systemctl", "reboot"])
-                    }
+                    onClicked: Quickshell.execDetached(["systemctl", "reboot"])
                 }
 
-                Rectangle {
+                Ui.Button {
                     id: poweroffButton
-                    implicitWidth: poweroffLabel.implicitWidth + 14
-                    height: 26
-                    radius: Theme.radiusControl
-                    color: poweroffArea.containsMouse ? Theme.surface : "transparent"
-                    border.color: poweroffButton.activeFocus ? Theme.borderFocus : "transparent"
-                    border.width: Theme.borderWidth
-                    activeFocusOnTab: true
-                    KeyNavigation.tab: userInput
+                    variant: "ghost"
+                    compact: true
+                    text: "Power off"
+                    KeyNavigation.tab: userField.inputItem
                     KeyNavigation.backtab: rebootButton
-
-                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                    Keys.onReturnPressed: Quickshell.execDetached(["systemctl", "poweroff"])
-                    Keys.onSpacePressed: Quickshell.execDetached(["systemctl", "poweroff"])
-
-                    Text {
-                        id: poweroffLabel
-                        anchors.centerIn: parent
-                        text: "Power off"
-                        color: poweroffArea.containsMouse ? Theme.fg : Theme.fgMuted
-                        font.family: Theme.fontSans
-                        font.pixelSize: Theme.sizeXs
-                    }
-
-                    MouseArea {
-                        id: poweroffArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: Quickshell.execDetached(["systemctl", "poweroff"])
-                    }
+                    onClicked: Quickshell.execDetached(["systemctl", "poweroff"])
                 }
             }
         }
