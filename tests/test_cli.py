@@ -68,7 +68,7 @@ class VeyraCliTestCase(unittest.TestCase):
 
         aur_install = self.run_cli("apps", "install", "agy", "--dry-run")
         self.assertEqual(aur_install.returncode, 0, aur_install.stderr)
-        self.assertRegex(aur_install.stdout, r"(paru|yay) -S --needed antigravity-bin")
+        self.assertRegex(aur_install.stdout, r"(paru|yay) -S --needed antigravity")
 
         npm_install = self.run_cli("apps", "install", "claude-code", "codex", "--dry-run")
         self.assertEqual(npm_install.returncode, 0, npm_install.stderr)
@@ -78,7 +78,7 @@ class VeyraCliTestCase(unittest.TestCase):
         remove_dry = self.run_cli("apps", "remove", "helix", "agy", "codex", "--dry-run")
         self.assertEqual(remove_dry.returncode, 0, remove_dry.stderr)
         self.assertIn("sudo pacman -Rns helix", remove_dry.stdout)
-        self.assertRegex(remove_dry.stdout, r"(paru|yay) -Rns antigravity-bin")
+        self.assertRegex(remove_dry.stdout, r"(paru|yay) -Rns antigravity")
         self.assertIn("npm uninstall -g @openai/codex", remove_dry.stdout)
 
         magpie = self.run_cli("apps", "install", "magpie", "--dry-run")

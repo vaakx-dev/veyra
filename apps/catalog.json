@@ -24,8 +24,8 @@
       "name": "Antigravity",
       "category": "ai",
       "method": "aur",
-      "package": "antigravity-bin",
-      "binary": "agy",
+      "package": "antigravity",
+      "binary": "antigravity",
       "description": "Antigravity agentic IDE and CLI (`agy`)."
     },
     {

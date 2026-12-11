@@ -32,12 +32,14 @@ from installer.veyra_install import (
     add_mkinitcpio_modules,
     build_install_plan,
     build_pacstrap_pacman_conf,
+    configure_mkinitcpio_fast_compression,
     enable_locale_in_gen,
     enable_multilib_in_pacman_conf,
     execute_install_plan,
     load_app_catalog,
     load_base_packages,
     set_chroot_passwords,
+    set_pacman_parallel_downloads,
     strip_fstab_subvolid,
 )
 
@@ -364,15 +366,39 @@ class TestInstallerHelpers(unittest.TestCase):
         updated = enable_multilib_in_pacman_conf(conf)
         self.assertIn("\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n", updated)
 
+    def test_set_pacman_parallel_downloads(self) -> None:
+        conf = "[options]\n#ParallelDownloads = 5\nColor\n"
+        updated = set_pacman_parallel_downloads(conf, 10)
+        self.assertIn("ParallelDownloads = 10\n", updated)
+        self.assertNotIn("#ParallelDownloads", updated)
+
+        no_key = "[options]\nColor\n"
+        inserted = set_pacman_parallel_downloads(no_key, 10)
+        self.assertIn("[options]\nParallelDownloads = 10\nColor\n", inserted)
+
+    def test_configure_mkinitcpio_fast_compression(self) -> None:
+        text = 'MODULES=()\n#COMPRESSION="zstd"\n#COMPRESSION_OPTIONS=()\n'
+        updated = configure_mkinitcpio_fast_compression(text)
+        self.assertIn('COMPRESSION="zstd"\n', updated)
+        self.assertIn("COMPRESSION_OPTIONS=(-T0 --fast)\n", updated)
+        self.assertNotIn('#COMPRESSION="zstd"', updated)
+
     def test_add_mkinitcpio_modules(self) -> None:
         text = "MODULES=(btrfs)\nHOOKS=(base udev autodetect)\n"
         updated = add_mkinitcpio_modules(text, NVIDIA_KMS_MODULES)
         self.assertIn("MODULES=(btrfs nvidia nvidia_modeset nvidia_uvm nvidia_drm)", updated)
 
     def test_build_pacstrap_pacman_conf(self) -> None:
-        conf = build_pacstrap_pacman_conf("[options]\nArchitecture = auto\n", Path("/opt/veyra/repo"))
+        base = "[options]\nArchitecture = auto\n#ParallelDownloads = 5\n#[multilib]\n#Include = /etc/pacman.d/mirrorlist\n"
+        conf = build_pacstrap_pacman_conf(base, Path("/opt/veyra/repo"))
+        self.assertIn("ParallelDownloads = 10", conf)
+        self.assertIn("\n[multilib]\nInclude = /etc/pacman.d/mirrorlist", conf)
         self.assertIn("[veyra-local]", conf)
         self.assertIn("Server = file:///opt/veyra/repo", conf)
+
+        without_repo = build_pacstrap_pacman_conf(base, None)
+        self.assertIn("ParallelDownloads = 10", without_repo)
+        self.assertNotIn("[veyra-local]", without_repo)
 
     def test_set_chroot_passwords_uses_stdin_not_argv(self) -> None:
         with mock.patch("installer.veyra_install.subprocess.run") as run_mock:
@@ -513,9 +539,10 @@ class TestInstallerHelpers(unittest.TestCase):
         fake_proc.wait.return_value = 1
 
         long_cmd = ["pacstrap", "-K", "/mnt", *(f"pkg-{i}" for i in range(56))]
-        with mock.patch("installer.veyra_install.subprocess.Popen", return_value=fake_proc):
+        with mock.patch("installer.veyra_install.subprocess.Popen", return_value=fake_proc) as popen_mock:
             with self.assertRaises(RuntimeError) as ctx:
                 _run_logged(long_cmd, progress_cb=events.append)
+        self.assertEqual(popen_mock.call_args.kwargs.get("stdin"), subprocess.DEVNULL)
 
         msg = str(ctx.exception)
         self.assertEqual(msg, "pacstrap failed (exit 1): error: no servers configured for repository")
@@ -540,6 +567,11 @@ class TestInstallerHelpers(unittest.TestCase):
         self.assertLessEqual(len(str(ctx_long.exception)), 200)
         self.assertTrue(str(ctx_long.exception).startswith("arch-chroot failed (exit 2): "))
         self.assertTrue(str(ctx_long.exception).endswith("..."))
+
+    def test_run_logged_enforces_timeout(self) -> None:
+        with self.assertRaises(RuntimeError) as ctx:
+            _run_logged([sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.2)
+        self.assertIn("timed out", str(ctx.exception))
 
 
 class TestInstallerEndToEnd(unittest.TestCase):
@@ -733,6 +765,9 @@ class TestInstallerEndToEnd(unittest.TestCase):
                 local_repo_dir=local_repo,
             )
             self.assertIn("yay-bin", plan["pacstrap_packages"])
+            self.assertIn("helix", plan["pacstrap_packages"])
+            self.assertIn("nodejs", plan["pacstrap_packages"])
+            self.assertIn("npm", plan["pacstrap_packages"])
 
             recorded: list[tuple[list[str], dict[str, object]]] = []
             events: list[dict[str, object]] = []
@@ -748,15 +783,17 @@ class TestInstallerEndToEnd(unittest.TestCase):
                         stdout="UUID=12345678-aaaa-bbbb-cccc-1234567890ab / btrfs rw,subvolid=256,subvol=/@ 0 0\n",
                         stderr="",
                     )
-                if "yay" in " ".join(cmd):
-                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="aur timeout")
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
             def fake_popen(cmd: list[str], **kwargs: object) -> mock.MagicMock:
                 recorded.append((list(cmd), dict(kwargs)))
                 proc = mock.MagicMock()
-                proc.stdout = io.StringIO(f"ok {cmd[0]}\n")
-                proc.wait.return_value = 0
+                if "yay -S" in " ".join(cmd):
+                    proc.stdout = io.StringIO("error: aur timeout\n")
+                    proc.wait.return_value = 1
+                else:
+                    proc.stdout = io.StringIO(f"ok {cmd[0]}\n")
+                    proc.wait.return_value = 0
                 return proc
 
             with (
@@ -789,9 +826,25 @@ class TestInstallerEndToEnd(unittest.TestCase):
 
             mkinitcpio = (mount_root / "etc" / "mkinitcpio.conf").read_text(encoding="utf-8")
             self.assertIn("nvidia_drm", mkinitcpio)
+            self.assertIn('COMPRESSION="zstd"', mkinitcpio)
+            self.assertIn("COMPRESSION_OPTIONS=(-T0 --fast)", mkinitcpio)
 
             pacman_conf = (mount_root / "etc" / "pacman.conf").read_text(encoding="utf-8")
             self.assertIn("[multilib]", pacman_conf)
+            self.assertIn("ParallelDownloads = 10", pacman_conf)
+
+            npm_calls = [c for c in cmds if len(c) >= 3 and c[2] == "npm"]
+            self.assertEqual(len(npm_calls), 1)
+            self.assertIn("--no-audit", npm_calls[0])
+            self.assertIn("--no-fund", npm_calls[0])
+            self.assertIn("@anthropic-ai/claude-code", npm_calls[0])
+
+            yay_calls = [c for c in cmds if "yay -S" in " ".join(c)]
+            self.assertEqual(len(yay_calls), 1)
+            self.assertIn("--answerdiff None", " ".join(yay_calls[0]))
+            self.assertIn("--removemake", " ".join(yay_calls[0]))
+            self.assertIn("PKGEXT='.pkg.tar'", " ".join(yay_calls[0]))
+            self.assertIn("/bin/sh", yay_calls[0])
 
             pacstrap_calls = [c for c in cmds if c[0] == "pacstrap"]
             self.assertEqual(len(pacstrap_calls), 1)

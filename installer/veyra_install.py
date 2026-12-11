@@ -7,9 +7,11 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -36,6 +38,8 @@ ProgressCallback = Callable[[dict[str, Any]], None]
 PLACEHOLDER_UUID = "00000000-0000-4000-8000-000000000000"
 LOCAL_REPO_DIR = Path("/opt/veyra/repo")
 LOCAL_REPO_DB_NAME = "veyra-local.db.tar.gz"
+DEFAULT_PARALLEL_DOWNLOADS = 10
+OPT_IN_APP_TIMEOUT_SECONDS = 600
 DEFAULT_MIRRORS: tuple[str, ...] = (
     "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch",
     "Server = https://fastly.mirror.pkgbuild.com/$repo/os/$arch",
@@ -276,6 +280,60 @@ def enable_multilib_in_pacman_conf(pacman_conf_text: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def set_pacman_parallel_downloads(
+    pacman_conf_text: str,
+    count: int = DEFAULT_PARALLEL_DOWNLOADS,
+) -> str:
+    lines = pacman_conf_text.splitlines()
+    out: list[str] = []
+    replaced = False
+    for line in lines:
+        if not replaced and re.match(r"^\s*#?\s*ParallelDownloads\s*=", line):
+            out.append(f"ParallelDownloads = {count}")
+            replaced = True
+            continue
+        out.append(line)
+
+    if not replaced:
+        inserted = False
+        with_insert: list[str] = []
+        for line in out:
+            with_insert.append(line)
+            if not inserted and line.strip() == "[options]":
+                with_insert.append(f"ParallelDownloads = {count}")
+                inserted = True
+        if not inserted:
+            with_insert.append(f"ParallelDownloads = {count}")
+        out = with_insert
+
+    return "\n".join(out) + "\n"
+
+
+def configure_mkinitcpio_fast_compression(mkinitcpio_text: str) -> str:
+    lines = mkinitcpio_text.splitlines()
+    out: list[str] = []
+    set_comp = False
+    set_opts = False
+    for line in lines:
+        if re.match(r"^\s*#?\s*COMPRESSION\s*=", line):
+            if not set_comp:
+                out.append('COMPRESSION="zstd"')
+                set_comp = True
+            continue
+        if re.match(r"^\s*#?\s*COMPRESSION_OPTIONS\s*=", line):
+            if not set_opts:
+                out.append("COMPRESSION_OPTIONS=(-T0 --fast)")
+                set_opts = True
+            continue
+        out.append(line)
+
+    if not set_comp:
+        out.append('COMPRESSION="zstd"')
+    if not set_opts:
+        out.append("COMPRESSION_OPTIONS=(-T0 --fast)")
+    return "\n".join(out) + "\n"
+
+
 def add_mkinitcpio_modules(mkinitcpio_text: str, modules: tuple[str, ...]) -> str:
     if not modules:
         return mkinitcpio_text
@@ -294,15 +352,21 @@ def add_mkinitcpio_modules(mkinitcpio_text: str, modules: tuple[str, ...]) -> st
     return mkinitcpio_text[: match.start()] + replacement + mkinitcpio_text[match.end() :]
 
 
-def build_pacstrap_pacman_conf(base_conf_text: str, repo_dir: Path = LOCAL_REPO_DIR) -> str:
-    if "[veyra-local]" in base_conf_text:
-        return base_conf_text
+def build_pacstrap_pacman_conf(
+    base_conf_text: str,
+    repo_dir: Path | None = LOCAL_REPO_DIR,
+    parallel_downloads: int = DEFAULT_PARALLEL_DOWNLOADS,
+) -> str:
+    updated = enable_multilib_in_pacman_conf(base_conf_text)
+    updated = set_pacman_parallel_downloads(updated, parallel_downloads)
+    if repo_dir is None or "[veyra-local]" in updated:
+        return updated
     section = (
         "\n[veyra-local]\n"
         "SigLevel = Optional TrustAll\n"
         f"Server = file://{repo_dir.as_posix()}\n"
     )
-    return base_conf_text.rstrip("\n") + "\n" + section
+    return updated.rstrip("\n") + "\n" + section
 
 
 def set_chroot_passwords(mount_root: str, username: str, password: str) -> None:
@@ -406,7 +470,14 @@ def build_install_plan(
 
     resolved_local_repo = LOCAL_REPO_DIR if local_repo_dir is None else local_repo_dir
     has_local_repo = (resolved_local_repo / LOCAL_REPO_DB_NAME).is_file()
-    extra_pkgs = hw.packages + (("yay-bin",) if has_local_repo else ())
+    pacman_opt_in = tuple(
+        str(app["package"])
+        for app in selected_apps
+        if app.get("method") == "pacman" and app.get("package")
+    )
+    has_npm_apps = any(app.get("method") == "npm" and app.get("package") for app in selected_apps)
+    npm_runtime = ("nodejs", "npm") if has_npm_apps else ()
+    extra_pkgs = hw.packages + (("yay-bin",) if has_local_repo else ()) + pacman_opt_in + npm_runtime
     pacstrap_packages = _merge_packages(base_packages, extra_pkgs)
 
     disk_plan: DiskPlan = build_disk_plan(
@@ -634,27 +705,73 @@ def _format_command_error(cmd: list[str], rc: int, tail_lines: list[str]) -> str
     return msg
 
 
+def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
+    if os.name != "nt":
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=3)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
 def _run_logged(
     cmd: list[str],
     progress_cb: ProgressCallback | None = None,
+    timeout: float | None = None,
+    env: dict[str, str] | None = None,
 ) -> None:
     tail: collections.deque[str] = collections.deque(maxlen=25)
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        errors="replace",
-    )
-    if proc.stdout is not None:
-        for raw_line in proc.stdout:
-            line = raw_line.strip()
-            if not line:
-                continue
-            tail.append(line)
-            _emit(progress_cb, {"type": "log", "line": line})
-        proc.stdout.close()
-    rc = proc.wait()
+    run_env = os.environ.copy() if env is None else dict(env)
+    run_env.setdefault("PYTHONUNBUFFERED", "1")
+    popen_kwargs: dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+        "text": True,
+        "errors": "replace",
+        "env": run_env,
+    }
+    if os.name != "nt":
+        popen_kwargs["start_new_session"] = True
+    proc = subprocess.Popen(cmd, **popen_kwargs)
+    timed_out = threading.Event()
+    timer: threading.Timer | None = None
+    if timeout is not None and timeout > 0:
+        def _on_timeout() -> None:
+            timed_out.set()
+            _terminate_process_group(proc)
+
+        timer = threading.Timer(timeout, _on_timeout)
+        timer.daemon = True
+        timer.start()
+    try:
+        if proc.stdout is not None:
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                tail.append(line)
+                _emit(progress_cb, {"type": "log", "line": line})
+            proc.stdout.close()
+        rc = proc.wait()
+    finally:
+        if timer is not None:
+            timer.cancel()
+    if timed_out.is_set():
+        prog = cmd[0] if cmd else "command"
+        raise RuntimeError(f"{prog} timed out after {int(timeout)}s")
     if rc != 0:
         raise RuntimeError(_format_command_error(cmd, rc, list(tail)))
 
@@ -722,11 +839,38 @@ def _run_preflight_checks(plan: dict[str, Any]) -> None:
         raise RuntimeError(f"Refusing to install onto live boot disk: {', '.join(sorted(conflict))}")
 
 
+def _configure_target_pacman_conf(mount_root: str) -> None:
+    pacman_conf_path = Path(mount_root) / "etc" / "pacman.conf"
+    if not pacman_conf_path.is_file():
+        return
+    original = pacman_conf_path.read_text(encoding="utf-8")
+    updated = enable_multilib_in_pacman_conf(original)
+    updated = set_pacman_parallel_downloads(updated, DEFAULT_PARALLEL_DOWNLOADS)
+    if updated != original:
+        pacman_conf_path.write_text(updated, encoding="utf-8")
+
+
+def _missing_pacman_packages(mount_root: str, packages: list[str]) -> list[str]:
+    missing: list[str] = []
+    for pkg in packages:
+        probe = subprocess.run(
+            ["arch-chroot", mount_root, "pacman", "-Q", pkg],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if probe.returncode != 0:
+            missing.append(pkg)
+    return missing
+
+
 def _install_opt_in_apps_in_chroot(
     mount_root: str,
     username: str,
     selected_apps: list[dict[str, Any]],
     progress_cb: ProgressCallback | None = None,
+    timeout: float = OPT_IN_APP_TIMEOUT_SECONDS,
 ) -> None:
     if not selected_apps:
         return
@@ -735,79 +879,57 @@ def _install_opt_in_apps_in_chroot(
     npm_apps = [app for app in selected_apps if app.get("method") == "npm" and app.get("package")]
     aur_apps = [app for app in selected_apps if app.get("method") == "aur" and app.get("package")]
 
-    pacman_conf_path = Path(mount_root) / "etc" / "pacman.conf"
-    if pacman_conf_path.is_file():
-        original = pacman_conf_path.read_text(encoding="utf-8")
-        updated = enable_multilib_in_pacman_conf(original)
-        if updated != original:
-            pacman_conf_path.write_text(updated, encoding="utf-8")
-        sync_proc = subprocess.run(
-            ["arch-chroot", mount_root, "pacman", "-Sy", "--noconfirm"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if sync_proc.returncode != 0:
-            _emit(
-                progress_cb,
-                {
-                    "type": "warn",
-                    "message": f"pacman database sync failed: {(sync_proc.stderr or sync_proc.stdout).strip()}",
-                },
-            )
+    _configure_target_pacman_conf(mount_root)
 
-    for app in pacman_apps:
-        pkg = str(app["package"])
-        _emit(progress_cb, {"type": "log", "line": f"Installing {app['name']} ({pkg}) via pacman..."})
-        proc = subprocess.run(
-            ["arch-chroot", mount_root, "pacman", "-S", "--needed", "--noconfirm", pkg],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode != 0:
+    needed_pacman_pkgs = [str(app["package"]) for app in pacman_apps]
+    if npm_apps:
+        for pkg in ("nodejs", "npm"):
+            if pkg not in needed_pacman_pkgs:
+                needed_pacman_pkgs.append(pkg)
+
+    if needed_pacman_pkgs:
+        missing_pkgs = _missing_pacman_packages(mount_root, needed_pacman_pkgs)
+        if missing_pkgs:
             _emit(
                 progress_cb,
-                {
-                    "type": "warn",
-                    "message": f"Failed to install {app['name']} ({pkg}): {(proc.stderr or proc.stdout).strip()}",
-                },
+                {"type": "log", "line": f"Installing pacman packages: {', '.join(missing_pkgs)}"},
+            )
+            try:
+                _run_logged(
+                    ["arch-chroot", mount_root, "pacman", "-Sy", "--needed", "--noconfirm", *missing_pkgs],
+                    progress_cb=progress_cb,
+                    timeout=timeout,
+                )
+            except RuntimeError as exc:
+                _emit(progress_cb, {"type": "warn", "message": f"Failed to install pacman opt-in apps: {exc}"})
+        else:
+            _emit(
+                progress_cb,
+                {"type": "log", "line": f"Pacman opt-in packages already installed: {', '.join(needed_pacman_pkgs)}"},
             )
 
     if npm_apps:
-        _emit(progress_cb, {"type": "log", "line": "Ensuring nodejs and npm are installed..."})
-        node_proc = subprocess.run(
-            ["arch-chroot", mount_root, "pacman", "-S", "--needed", "--noconfirm", "nodejs", "npm"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if node_proc.returncode != 0:
-            _emit(
-                progress_cb,
-                {
-                    "type": "warn",
-                    "message": f"Failed to install nodejs/npm: {(node_proc.stderr or node_proc.stdout).strip()}",
-                },
+        npm_pkgs = [str(app["package"]) for app in npm_apps]
+        _emit(progress_cb, {"type": "log", "line": f"Installing npm apps: {', '.join(npm_pkgs)}"})
+        try:
+            _run_logged(
+                [
+                    "arch-chroot",
+                    mount_root,
+                    "npm",
+                    "install",
+                    "-g",
+                    "--no-audit",
+                    "--no-fund",
+                    "--prefer-offline",
+                    "--loglevel=error",
+                    *npm_pkgs,
+                ],
+                progress_cb=progress_cb,
+                timeout=timeout,
             )
-        else:
-            for app in npm_apps:
-                pkg = str(app["package"])
-                _emit(progress_cb, {"type": "log", "line": f"Installing {app['name']} ({pkg}) via npm..."})
-                proc = subprocess.run(
-                    ["arch-chroot", mount_root, "npm", "install", "-g", pkg],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                if proc.returncode != 0:
-                    _emit(
-                        progress_cb,
-                        {
-                            "type": "warn",
-                            "message": f"Failed to install {app['name']} ({pkg}): {(proc.stderr or proc.stdout).strip()}",
-                        },
-                    )
+        except RuntimeError as exc:
+            _emit(progress_cb, {"type": "warn", "message": f"Failed to install npm opt-in apps: {exc}"})
 
     if aur_apps:
         yay_bin = Path(mount_root) / "usr" / "bin" / "yay"
@@ -828,27 +950,37 @@ def _install_opt_in_apps_in_chroot(
             os.chmod(nopasswd_path, 0o440)
             for app in aur_apps:
                 pkg = str(app["package"])
-                _emit(progress_cb, {"type": "log", "line": f"Installing {app['name']} ({pkg}) via yay..."})
-                proc = subprocess.run(
-                    [
-                        "arch-chroot",
-                        mount_root,
-                        "su",
-                        "-",
-                        username,
-                        "-c",
-                        f"yay -S --needed --noconfirm {shlex.quote(pkg)}",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    check=False,
+                _emit(progress_cb, {"type": "log", "line": f"Installing AUR app: {app['name']} ({pkg})..."})
+                yay_cmd = (
+                    "PKGEXT='.pkg.tar' yay -S --needed --noconfirm "
+                    "--answerdiff None --answerclean None --answeredit None --answerupgrade None "
+                    f"--removemake {shlex.quote(pkg)}"
                 )
-                if proc.returncode != 0:
+                try:
+                    _run_logged(
+                        [
+                            "arch-chroot",
+                            mount_root,
+                            "su",
+                            "-s",
+                            "/bin/sh",
+                            "-",
+                            username,
+                            "-c",
+                            yay_cmd,
+                        ],
+                        progress_cb=progress_cb,
+                        timeout=timeout,
+                    )
+                except RuntimeError as exc:
+                    db_lock = Path(mount_root) / "var" / "lib" / "pacman" / "db.lck"
+                    if "timed out" in str(exc) and db_lock.exists():
+                        db_lock.unlink()
                     _emit(
                         progress_cb,
                         {
                             "type": "warn",
-                            "message": f"Failed to install {app['name']} ({pkg}): {(proc.stderr or proc.stdout).strip()}",
+                            "message": f"Failed to install {app['name']} ({pkg}): {exc}",
                         },
                     )
         finally:
@@ -912,15 +1044,14 @@ def execute_install_plan(
         local_repo_db = local_repo_dir / LOCAL_REPO_DB_NAME
         temp_pacman_conf: Path | None = None
         try:
-            pacstrap_cmd = list(plan["pacstrap_command"])
-            if local_repo_db.is_file():
-                host_conf = Path("/etc/pacman.conf")
-                base_text = host_conf.read_text(encoding="utf-8") if host_conf.is_file() else ""
-                conf_text = build_pacstrap_pacman_conf(base_text, repo_dir=local_repo_dir)
-                with tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False, encoding="utf-8") as tmp:
-                    tmp.write(conf_text)
-                    temp_pacman_conf = Path(tmp.name)
-                pacstrap_cmd = ["pacstrap", "-K", "-C", str(temp_pacman_conf), mount_root, *plan["pacstrap_packages"]]
+            host_conf = Path("/etc/pacman.conf")
+            base_text = host_conf.read_text(encoding="utf-8") if host_conf.is_file() else ""
+            repo_dir_arg = local_repo_dir if local_repo_db.is_file() else None
+            conf_text = build_pacstrap_pacman_conf(base_text, repo_dir=repo_dir_arg)
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False, encoding="utf-8") as tmp:
+                tmp.write(conf_text)
+                temp_pacman_conf = Path(tmp.name)
+            pacstrap_cmd = ["pacstrap", "-K", "-C", str(temp_pacman_conf), mount_root, *plan["pacstrap_packages"]]
             _run_logged(pacstrap_cmd, progress_cb=progress_cb)
         finally:
             if temp_pacman_conf is not None and temp_pacman_conf.exists():
@@ -952,11 +1083,15 @@ def execute_install_plan(
         locale_gen_path.parent.mkdir(parents=True, exist_ok=True)
         locale_gen_path.write_text(enable_locale_in_gen(locale_gen_text, plan["locale"]), encoding="utf-8")
 
-        if "nvidia" in hw.gpu_vendors:
-            mkinitcpio_path = Path(mount_root) / "etc" / "mkinitcpio.conf"
-            if mkinitcpio_path.is_file():
-                mk_text = mkinitcpio_path.read_text(encoding="utf-8")
-                mkinitcpio_path.write_text(add_mkinitcpio_modules(mk_text, NVIDIA_KMS_MODULES), encoding="utf-8")
+        _configure_target_pacman_conf(mount_root)
+
+        mkinitcpio_path = Path(mount_root) / "etc" / "mkinitcpio.conf"
+        if mkinitcpio_path.is_file():
+            mk_text = mkinitcpio_path.read_text(encoding="utf-8")
+            mk_text = configure_mkinitcpio_fast_compression(mk_text)
+            if "nvidia" in hw.gpu_vendors:
+                mk_text = add_mkinitcpio_modules(mk_text, NVIDIA_KMS_MODULES)
+            mkinitcpio_path.write_text(mk_text, encoding="utf-8")
         _emit_step(progress_cb, 4, "done")
 
         _emit_step(progress_cb, 5, "running")
@@ -968,7 +1103,7 @@ def execute_install_plan(
         password = str(plan.get("_password") or "")
         for cmd in plan["chroot_commands"]:
             if len(cmd) >= 4 and cmd[2] == "hwclock":
-                subprocess.run(cmd, check=False)
+                subprocess.run(cmd, stdin=subprocess.DEVNULL, check=False)
                 continue
             _run_logged(cmd, progress_cb=progress_cb)
             if len(cmd) >= 3 and cmd[2] == "useradd" and password:
