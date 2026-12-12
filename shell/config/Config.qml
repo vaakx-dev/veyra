@@ -51,6 +51,12 @@ Singleton {
     readonly property bool greeterShowPowerActions: nested("greeter", "showPowerActions", true)
     readonly property bool greeterShowHostname: nested("greeter", "showHostname", true)
 
+    function appVisible(app) {
+        if (!app || app.noDisplay || !app.name) return false
+        const hidden = launcher.hiddenApps
+        return !Array.isArray(hidden) || !hidden.includes(app.id.replace(/\.desktop$/, ""))
+    }
+
     function expandHome(path) {
         if (!path) return ""
         if (path === "~") return homeDir

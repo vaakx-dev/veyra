@@ -49,7 +49,7 @@ PanelWindow {
 
         for (let i = 0; i < raw.length; i++) {
             const entry = raw[i]
-            if (!entry || entry.noDisplay) continue
+            if (!Config.appVisible(entry)) continue
             const s = scoreEntry(entry, q)
             if (s > 0) {
                 scored.push({ entry: entry, score: s, name: (entry.name || "").toLowerCase() })

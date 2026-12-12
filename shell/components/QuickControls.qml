@@ -9,12 +9,12 @@ Item {
     id: controls
     implicitHeight: 26
     clip: true
-    implicitWidth: expanded ? buttons.implicitWidth : 0
+    implicitWidth: buttons.implicitWidth
     property bool expanded: false
     property bool quiet: false
     property int light: -1
     readonly property bool nightEnabled: night.running
-    readonly property string hint: !expanded ? "" : nightButton.hint || quietButton.hint || keyboardButton.hint
+    readonly property string hint: nightButton.hint || quietButton.hint || keyboardButton.hint
     signal error(string message)
     function toggleNight() { night.running = !night.running }
     function cycleKeyboard() { if (!keyboard.running) keyboard.running = true }
@@ -49,9 +49,7 @@ Item {
         id: buttons
         anchors.right: parent.right
         spacing: 3
-        visible: opacity > 0
         opacity: controls.expanded ? 1 : 0
-        enabled: controls.expanded
         Behavior on opacity { NumberAnimation { duration: Theme.motionMs } }
         Toggle {
             id: nightButton

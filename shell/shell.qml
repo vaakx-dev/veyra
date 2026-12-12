@@ -30,12 +30,14 @@ ShellRoot {
 
     // A new keyboard surface replaces the previous one, including after IPC calls.
     function activatePanel(panel) {
+        if (panel !== clockPanel) clockPanel.open = false
         if (panel !== requests && requests.open) requests.later()
         if (panel !== launcher && launcher.open) launcher.close()
         if (panel !== commandPalette && commandPalette.opened) commandPalette.close()
         if (panel !== keybindingsOverlay && keybindingsOverlay.opened) keybindingsOverlay.close()
         if (panel !== spaceSwitcher) spaceSwitcher.open = false
         if (panel !== wifiPopover && wifiPopover.open) wifiPopover.close()
+        if (panel !== appearancePanel) appearancePanel.open = false
         if (panel !== settingsPanel) settingsPanel.open = false
         if (panel !== notifications) notifications.opened = false
     }
@@ -105,7 +107,16 @@ ShellRoot {
         function toggle(): void { requests.toggle() }
     }
 
+    Weather { id: weatherService }
+    ClockPopover {
+        id: clockPanel
+        weather: weatherService
+        onOpenChanged: if (open) root.activatePanel(clockPanel)
+    }
+
     Bar {
+        weather: weatherService
+        onShowClock: forecast => clockPanel.showWeather(forecast)
         id: bar
         pendingRequest: requests.pending
         onToggleRequest: requests.toggle()
@@ -142,7 +153,7 @@ ShellRoot {
         controls: bar.controls
         onToggleSettings: {
             wifiPopover.close()
-            settingsPanel.show(false)
+            settingsPanel.open = true
         }
         sysStatus: sysStatus
     }
@@ -156,11 +167,12 @@ ShellRoot {
         id: commandPalette
         onOpenedChanged: if (commandPalette.opened) root.activatePanel(commandPalette)
         onTriggerQuick: wifiPopover.openPopover()
-        onTriggerWelcome: settingsPanel.show(true)
+        onTriggerWelcome: appearancePanel.show(true)
+        onTriggerAppearance: appearancePanel.show(false)
         onTriggerLauncher: launcher.toggle()
         onTriggerKeys: keybindingsOverlay.open()
         onTriggerToggleBar: root.toggleBar()
-        onTriggerSettings: settingsPanel.show(false)
+        onTriggerSettings: settingsPanel.open = true
         onTriggerSpaces: spaceSwitcher.toggle()
         onClearNotifications: notifications.clear()
         onTriggerLock: lockscreen.lock()
@@ -190,7 +202,17 @@ ShellRoot {
         sysStatus: sysStatus
     }
 
+    AppearancePanel {
+        id: appearancePanel
+        weather: weatherService
+        onOpenChanged: if (open) root.activatePanel(appearancePanel)
+    }
+
     SettingsPanel {
+        controls: bar.controls
+        onAppearance: appearancePanel.show(false)
+        onShortcuts: keybindingsOverlay.open()
+        weather: weatherService
         id: settingsPanel
         onOpenChanged: if (settingsPanel.open) root.activatePanel(settingsPanel)
     }

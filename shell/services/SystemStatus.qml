@@ -36,6 +36,30 @@ Scope {
     readonly property string batteryLabel: batteryPercent + "%" + (batteryCharging ? " · Charging"
         : pluggedIn ? " · Plugged in" : batteryPercent <= 5 ? " · Critical" : batteryPercent <= 15 ? " · Low" : "")
 
+    readonly property var packs: UPower.devices.values.filter(d => d.ready && d.isPresent && d.isLaptopBattery)
+    readonly property string batteryHealth: packs.length === 1 && packs[0].healthSupported
+        ? Math.round(packs[0].healthPercentage) + "% health" : ""
+    readonly property string batteryState: batteryCharging ? "Charging"
+        : pluggedIn ? (battery.state === UPowerDeviceState.FullyCharged ? "Fully charged" : "Plugged in")
+        : "On battery"
+    readonly property string batteryEstimate: liveBattery ? estimateTime(battery) : ""
+
+    function estimateTime(device) {
+        const charging = device.state === UPowerDeviceState.Charging
+        if (!charging && device.state !== UPowerDeviceState.Discharging) return ""
+        let seconds = charging ? device.timeToFull : device.timeToEmpty
+        if (!(seconds > 0)) {
+            const energy = charging ? device.energyCapacity - device.energy : device.energy
+            const rate = Math.abs(device.changeRate)
+            if (!(energy > 0 && rate > 0)) return "Time estimate unavailable"
+            seconds = 3600 * energy / rate
+        }
+        const minutes = Math.max(1, Math.round(seconds / 60))
+        const hours = Math.floor(minutes / 60)
+        const duration = [hours ? hours + " h" : "", minutes % 60 ? minutes % 60 + " min" : ""].filter(Boolean).join(" ")
+        return "About " + duration + (charging ? " until full" : " remaining")
+    }
+
     PwObjectTracker {
         objects: Pipewire.defaultAudioSink ? [Pipewire.defaultAudioSink] : []
     }

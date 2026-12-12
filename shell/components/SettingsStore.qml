@@ -129,13 +129,6 @@ Item {
         ])
     }
 
-    function resetDefaults() {
-        runVeyra([
-            ["theme", "reset"],
-            ["config", "reset"]
-        ])
-    }
-
     Process {
         id: writerProc
         onExited: function(code, status) {

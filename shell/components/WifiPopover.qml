@@ -26,7 +26,48 @@ PanelWindow {
     property int brightness: -1
     property var selected: null
     readonly property var adapter: Bluetooth.defaultAdapter
-    readonly property var devices: adapter ? adapter.devices.values.filter(d => d.paired || d.connected) : []
+    readonly property bool bluetoothOpen: open && page === "Bluetooth" && !!adapter && adapter.enabled
+    property bool showUnnamed: false
+    function unnamed(device) {
+        return !device.connected && !device.paired && !device.pairing
+            && (!device.name || /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(device.name))
+    }
+    readonly property var discovered: bluetoothOpen ? adapter.devices.values.filter(d => !d.blocked)
+        .sort((a,b) => Number(b.connected) - Number(a.connected) || Number(b.paired) - Number(a.paired)
+            || Number(unnamed(a)) - Number(unnamed(b)) || a.name.localeCompare(b.name)) : []
+    readonly property var namedDevices: discovered.filter(d => !unnamed(d))
+    readonly property var devices: showUnnamed ? discovered : namedDevices
+    property var discoveryOwner: null
+    function updateDiscovery() {
+        if (discoveryOwner && (!bluetoothOpen || discoveryOwner !== adapter)) {
+            if (!discoveryOwner.discovering && discoveryOwner.enabled) return
+            const previous = discoveryOwner
+            discoveryOwner = null
+            if (previous.discovering) previous.discovering = false
+        }
+        if (bluetoothOpen && !discoveryOwner && !adapter.discovering) {
+            discoveryOwner = adapter
+            adapter.discovering = true
+        }
+    }
+    onBluetoothOpenChanged: {
+        showUnnamed = false
+        Qt.callLater(updateDiscovery)
+    }
+    Timer {
+        running: !!popover.discoveryOwner && !popover.discoveryOwner.discovering
+        interval: 5000
+        onTriggered: popover.discoveryOwner = null
+    }
+    onAdapterChanged: Qt.callLater(updateDiscovery)
+    Connections {
+        target: popover.discoveryOwner
+        function onDiscoveringChanged() {
+            if (!popover.discoveryOwner?.discovering) popover.discoveryOwner = null
+            else Qt.callLater(popover.updateDiscovery)
+        }
+    }
+    Component.onDestruction: if (discoveryOwner?.discovering) discoveryOwner.discovering = false
     readonly property var wifi: Networking.devices.values.find(d => d.type === DeviceType.Wifi) || null
     readonly property var networks: wifi && Networking.wifiEnabled ? wifi.networks.values
         .filter(n => n.name.length > 0)
@@ -60,7 +101,6 @@ PanelWindow {
         errorText = ""
         scroll.contentY = 0
         card.forceActiveFocus()
-        if (next === "Wi-Fi" && wifi && Networking.wifiEnabled) scan.running = true
     }
     function close() {
         open = false
@@ -109,6 +149,19 @@ PanelWindow {
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
 
+    readonly property bool wifiOpen: open && page === "Wi-Fi" && !!wifi && Networking.wifiEnabled && Networking.wifiHardwareEnabled
+    // NetworkManager can see access points that Quickshell hides until its scanner is enabled.
+    Binding {
+        target: popover.wifi
+        property: "scannerEnabled"
+        when: popover.wifiOpen
+        value: true
+    }
+    Timer {
+        id: initialScan
+        interval: 5000
+        running: popover.wifiOpen || popover.bluetoothOpen
+    }
     Process {
         id: scan
         command: ["nmcli", "device", "wifi", "rescan"]
@@ -383,7 +436,7 @@ PanelWindow {
                     Action {
                         visible: popover.page === "Quick settings"
                         glyph: "system/settings"
-                        Accessible.name: "Appearance settings"
+                        Accessible.name: "Settings"
                         onClicked: popover.toggleSettings()
                     }
                     Action {
@@ -506,11 +559,54 @@ PanelWindow {
                     visible: popover.page === popover.powerPage
                     Layout.fillWidth: true
                     spacing: 3
-                    Label {
+                    ColumnLayout {
                         visible: popover.sysStatus.hasBattery
+                        Layout.fillWidth: true
                         Layout.margins: 7
-                        text: popover.sysStatus.batteryLabel
-                        color: Theme.fgMuted
+                        spacing: 7
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label {
+                                text: popover.sysStatus.batteryPercent + "%"
+                                font.pixelSize: Theme.sizeXl
+                                font.weight: Font.DemiBold
+                            }
+                            Label { text: popover.sysStatus.batteryState; Layout.fillWidth: true }
+                            Label {
+                                color: Theme.fgMuted
+                                text: popover.sysStatus.liveBattery && Math.abs(popover.sysStatus.battery.changeRate) > 0
+                                    ? Math.abs(popover.sysStatus.battery.changeRate).toFixed(1) + " W" : ""
+                            }
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 4
+                            radius: 2
+                            color: Theme.surfaceHover
+                            Rectangle {
+                                width: parent.width * popover.sysStatus.batteryPercent / 100
+                                height: parent.height
+                                radius: 2
+                                color: popover.sysStatus.batteryPercent <= 15 ? Theme.warning : Theme.accent
+                            }
+                        }
+                        Label {
+                            visible: !!text
+                            text: popover.sysStatus.batteryEstimate
+                            Layout.fillWidth: true
+                        }
+                        RowLayout {
+                            visible: popover.sysStatus.liveBattery
+                            Layout.fillWidth: true
+                            Label {
+                                Layout.fillWidth: true
+                                color: Theme.fgMuted
+                                text: popover.sysStatus.battery?.energyCapacity > 0
+                                    ? popover.sysStatus.battery.energy.toFixed(1) + " of " + popover.sysStatus.battery.energyCapacity.toFixed(1) + " Wh" : ""
+                            }
+                            Label { text: popover.sysStatus.batteryHealth; color: Theme.fgMuted }
+                        }
+                        Label { text: "Power mode"; Layout.topMargin: 7; font.weight: Font.Medium }
                     }
                     Repeater {
                         model: [
@@ -636,7 +732,7 @@ PanelWindow {
                     Label {
                         visible: !popover.networks.length && !popover.errorText
                         Layout.margins: 6
-                        text: scan.running ? "Looking for networks…" : "No networks found"
+                        text: scan.running || initialScan.running ? "Looking for networks…" : "No networks found"
                         color: Theme.fgMuted
                     }
                     Repeater {
@@ -650,7 +746,7 @@ PanelWindow {
                             text: modelData.name
                             enabled: !modelData.stateChanging
                             chosen: modelData === popover.selected || modelData.connected
-                            detail: modelData.stateChanging ? "Updating…" : modelData.connected ? "Disconnect"
+                            detail: modelData.stateChanging ? "Updating…" : modelData.connected ? (hovered || visualFocus ? "Disconnect" : "Connected")
                                 : (modelData.known ? "Saved · " : "") + Math.round(modelData.signalStrength * 100) + "%"
                             onClicked: popover.choose(modelData)
                             Connections {
@@ -671,21 +767,55 @@ PanelWindow {
                         Layout.margins: 6
                         visible: !popover.adapter || !popover.adapter.enabled || !popover.devices.length
                         text: !popover.adapter ? "Bluetooth unavailable" : !popover.adapter.enabled
-                            ? "Bluetooth is off" : "No paired devices"
+                            ? "Bluetooth is off" : initialScan.running ? "Looking for nearby devices…"
+                            : popover.adapter.discovering ? "Put your device in pairing mode." : "Discovery stopped. Reopen to retry."
                         color: Theme.fgMuted
                     }
+                    Action {
+                        visible: popover.discovered.length > popover.namedDevices.length
+                        Layout.fillWidth: true
+                        glyph: popover.showUnnamed ? "navigation/chevron-up" : "navigation/chevron-down"
+                        text: (popover.showUnnamed ? "Hide" : "Show") + " unnamed devices"
+                        detail: String(popover.discovered.length - popover.namedDevices.length)
+                        onClicked: popover.showUnnamed = !popover.showUnnamed
+                    }
                     Repeater {
-                        model: ScriptModel { values: popover.adapter && popover.adapter.enabled ? popover.devices : [] }
+                        model: ScriptModel { values: popover.devices }
                         delegate: Action {
                             required property var modelData
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             glyph: modelData.connected ? "actions/check" : "hardware/bluetooth"
                             text: modelData.name || modelData.address
-                            detail: !enabled ? "Updating…" : modelData.connected ? "Disconnect" : "Connect"
-                            enabled: modelData.state === BluetoothDeviceState.Connected || modelData.state === BluetoothDeviceState.Disconnected
+                            id: deviceRow
+                            property bool requested: false
+                            detail: modelData.pairing ? (hovered || visualFocus ? "Cancel" : "Pairing…")
+                                : !enabled ? "Updating…" : modelData.connected ? (hovered || visualFocus ? "Disconnect" : "Connected")
+                                : modelData.paired ? "Connect" : "Pair"
+                            enabled: modelData.pairing || modelData.state === BluetoothDeviceState.Connected
+                                || modelData.state === BluetoothDeviceState.Disconnected
                             chosen: modelData.connected
-                            onClicked: modelData.connected = !modelData.connected
+                            onClicked: {
+                                popover.errorText = ""
+                                if (modelData.pairing) {
+                                    requested = false
+                                    modelData.cancelPair()
+                                } else if (modelData.paired || modelData.connected) {
+                                    modelData.connected = !modelData.connected
+                                } else {
+                                    requested = true
+                                    modelData.pair()
+                                }
+                            }
+                            Connections {
+                                target: deviceRow.modelData
+                                function onPairingChanged() {
+                                    if (!deviceRow.requested || deviceRow.modelData.pairing) return
+                                    deviceRow.requested = false
+                                    if (!deviceRow.modelData.paired)
+                                        popover.errorText = "Couldn’t pair with " + deviceRow.text
+                                }
+                            }
                         }
                     }
                 }

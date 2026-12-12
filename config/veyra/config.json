@@ -23,6 +23,7 @@
     "width": 560,
     "maxResults": 8,
     "showDescriptions": true,
+    "hiddenApps": ["qv4l2", "qvidcap"],
     "terminal": "ghostty"
   },
   "notifications": {

@@ -13,6 +13,7 @@ PanelWindow {
     signal triggerKeys()
     signal triggerToggleBar()
     signal triggerSettings()
+    signal triggerAppearance()
     signal triggerQuick()
     signal triggerWelcome()
     signal triggerSpaces()
@@ -56,11 +57,19 @@ PanelWindow {
         {
             id: "settings",
             category: "Panel",
-            label: "Appearance & Settings",
+            label: "Settings",
             glyph: "system/settings",
             shortcut: "Super+,",
-            keywords: "preferences config appearance density theme terminal opaque glassy transparent blur",
+            keywords: "preferences config desktop notifications weather city bar launcher",
             action: "settings"
+        },
+        {
+            id: "appearance",
+            category: "Panel",
+            label: "Appearance",
+            glyph: "system/contrast",
+            keywords: "theme dark dim light density terminal opaque glassy transparent blur text motion spacing",
+            action: "appearance"
         },
         {
             category: "Panel",
@@ -360,7 +369,7 @@ PanelWindow {
 
         if (q && !historyMode) {
             for (const app of DesktopEntries.applications?.values || []) {
-                if (!app || app.noDisplay || !app.name) continue
+                if (!Config.appVisible(app)) continue
                 const name = app.name.toLowerCase()
                 if (!name.includes(q)) continue
                 scored.push({
@@ -425,6 +434,10 @@ PanelWindow {
         }
         if (item.action === "quick") {
             commandWindow.triggerQuick()
+            return
+        }
+        if (item.action === "appearance") {
+            commandWindow.triggerAppearance()
             return
         }
         if (item.action === "settings") {

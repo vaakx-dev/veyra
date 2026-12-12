@@ -171,9 +171,9 @@ PanelWindow {
         },
         {
             category: "Panels & Tools",
-            label: "Settings & Theme Panel",
+            label: "Settings",
             keys: "Super+,",
-            keywords: "preferences config appearance density comma",
+            keywords: "preferences config desktop comma",
             action: "settings"
         },
         {

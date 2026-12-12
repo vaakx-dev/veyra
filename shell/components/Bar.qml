@@ -10,6 +10,8 @@ import "../services"
 PanelWindow {
     id: bar
 
+    required property var weather
+    signal showClock(bool forecast)
     required property var sysStatus
     required property bool unread
     required property var indicator
@@ -44,6 +46,7 @@ PanelWindow {
         required property string label
         property string glyph: ""
         property bool emphasized: false
+        property bool showHint: true
         property color ink: Theme.fg
         implicitHeight: Math.min(bar.height - 4, 26)
         implicitWidth: 28
@@ -51,7 +54,7 @@ PanelWindow {
         hoverEnabled: true
         Accessible.name: label
         onHoveredChanged: {
-            if (hovered) bar.hintOwner = tool
+            if (hovered && showHint) bar.hintOwner = tool
             else if (bar.hintOwner === tool) bar.hintOwner = null
         }
         contentItem: Item {
@@ -160,10 +163,11 @@ PanelWindow {
         }
     }
 
+    readonly property string activeHint: quickControls.hint || (hintOwner ? hintOwner.label : "")
     Text {
         anchors.centerIn: parent
-        visible: !bar.indicator.active
-        text: quickControls.hint || (bar.hintOwner ? bar.hintOwner.label : bar.sysStatus.clockTime)
+        visible: !bar.indicator.active && !!bar.activeHint
+        text: bar.activeHint
         width: bar.centreWidth
         horizontalAlignment: Text.AlignHCenter
         elide: Text.ElideRight
@@ -171,7 +175,52 @@ PanelWindow {
         color: Theme.fg
         font.family: Theme.fontSans
         font.pixelSize: Theme.sizeSm
-        font.weight: Font.Medium
+    }
+
+    Row {
+        anchors.centerIn: parent
+        visible: !bar.indicator.active && !bar.activeHint && bar.centreWidth >= width
+        spacing: 2
+        Tool {
+            showHint: false
+            implicitWidth: 52
+            label: "Calendar " + bar.sysStatus.clockTime
+            onClicked: bar.showClock(false)
+            contentItem: Text {
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                text: bar.sysStatus.clockTime
+                color: Theme.fg
+                font.family: Theme.fontSans
+                font.weight: Font.Medium
+                font.pixelSize: Theme.sizeSm
+            }
+        }
+        Tool {
+            showHint: false
+            id: weatherButton
+            visible: !!bar.weather.place
+            implicitWidth: 26
+            label: "Weather " + bar.weather.temperature
+            onClicked: bar.showClock(true)
+            contentItem: Item {
+                UiIcon {
+                    anchors.centerIn: parent
+                    name: bar.weather.current?.weather_code === 0
+                        ? (bar.weather.current.is_day ? "system/sun" : "system/moon") : "hardware/cloud"
+                }
+                Text {
+                    anchors.left: parent.right
+                    anchors.leftMargin: 5
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: weatherButton.hovered || weatherButton.visualFocus
+                    text: bar.weather.temperature
+                    color: Theme.fg
+                    font.family: Theme.fontSans
+                    font.pixelSize: Theme.sizeSm
+                }
+            }
+        }
     }
 
     RowLayout {
@@ -221,34 +270,23 @@ PanelWindow {
 
     Row {
         id: rightGroup
-        HoverHandler {
-            margin: 56
-            onHoveredChanged: {
-                if (hovered) reveal.restart()
-                else {
-                    reveal.stop()
-                    quickControls.expanded = false
-                }
-            }
-        }
-        Timer {
-            id: reveal
-            interval: 120
-            onTriggered: quickControls.expanded = true
-        }
         anchors.right: parent.right
         anchors.rightMargin: 6
         anchors.verticalCenter: parent.verticalCenter
         spacing: 3
 
         Tool {
-            visible: quickControls.expanded && Config.spacesEnabled && bar.sysStatus.runningSpaceCount > 0 && bar.width >= 500
+            id: spacesButton
+            opacity: quickControls.expanded ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.motionMs } }
+            visible: Config.spacesEnabled && bar.sysStatus.runningSpaceCount > 0 && bar.width >= 500
             label: "Agent spaces · " + bar.sysStatus.runningSpaceCount + " running"
             glyph: "layout/layout-columns"
             onClicked: bar.toggleSpaces()
         }
         QuickControls {
             id: quickControls
+            expanded: spacesButton.hovered || hint.length > 0
             visible: bar.width >= 620
             height: Math.min(bar.height - 4, 26)
             onError: message => bar.controlError(message)
