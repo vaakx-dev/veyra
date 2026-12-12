@@ -28,7 +28,6 @@ ShellRoot {
         }
     }
 
-    // A new keyboard surface replaces the previous one, including after IPC calls.
     function activatePanel(panel) {
         if (panel !== clockPanel) clockPanel.open = false
         if (panel !== requests && requests.open) requests.later()
@@ -213,7 +212,6 @@ ShellRoot {
         notices: notifications
         sys: sysStatus
         quick: wifiPopover
-        bindings: keybindingsOverlay.shortcuts
         onLockNow: lockscreen.lock()
         onHistory: notifications.toggle()
         onClipboard: commandPalette.open(true)

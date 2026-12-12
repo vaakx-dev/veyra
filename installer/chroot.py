@@ -14,6 +14,7 @@ from installer.pacman import (
     _ensure_mirrorlist,
     _missing_pacman_packages,
     _run_pacman_with_retry,
+    selected_packages,
 )
 from installer.runner import ProgressCallback, _emit, _run_logged
 
@@ -249,21 +250,12 @@ def _install_opt_in_apps_in_chroot(
     if not selected_apps:
         return
 
-    pacman_apps = [app for app in selected_apps if app.get("method") == "pacman" and app.get("package")]
     npm_apps = [app for app in selected_apps if app.get("method") == "npm" and app.get("package")]
     aur_apps = [app for app in selected_apps if app.get("method") == "aur" and app.get("package")]
 
     _configure_target_pacman_conf(mount_root)
 
-    needed_pacman_pkgs = list(dict.fromkeys(
-        str(package) for app in pacman_apps
-        for package in (app["package"], *app.get("dependencies", []))
-    ))
-    if npm_apps:
-        for pkg in ("nodejs", "npm"):
-            if pkg not in needed_pacman_pkgs:
-                needed_pacman_pkgs.append(pkg)
-
+    needed_pacman_pkgs = selected_packages(selected_apps)
     if needed_pacman_pkgs:
         missing_pkgs = _missing_pacman_packages(mount_root, needed_pacman_pkgs)
         if missing_pkgs:

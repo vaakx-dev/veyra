@@ -1,4 +1,3 @@
-"""Preview Niri output changes. Commit only on confirmation from the Settings window."""
 import json
 import os
 import re

@@ -80,7 +80,6 @@ PanelWindow {
                 try {
                     const parsed = JSON.parse(text)
                     if (!Array.isArray(parsed)) throw new Error("Invalid spaces list")
-                    // Avoid rebuilding keyboard-focused rows on every poll.
                     if (JSON.stringify(parsed) !== JSON.stringify(switcher.spaces)) {
                         switcher.pendingDelete = ""
                         switcher.spaces = parsed

@@ -76,7 +76,6 @@ PanelWindow {
 
     property var hintOwner: null
     readonly property real centreWidth: Math.max(0, width - 2 * Math.max(leftGroup.width, rightGroup.width) - 32)
-    // Keep the four desks visible. Reveal Niri's spare workspace when used.
     readonly property var workspaceList: niri.workspaces.filter(ws =>
         ws.idx <= Config.nested("desktop","workspaces",4) || ws.name || ws.is_active || ws.is_focused || ws.active_window_id != null)
     readonly property int currentWorkspace: {

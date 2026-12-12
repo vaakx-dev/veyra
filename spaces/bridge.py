@@ -7,21 +7,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from spaces.manager import (
+from spaces.state import (
     SpaceDependencyError,
     SpaceError,
     SpaceValidationError,
     get_space,
-)
-
-ISOLATION_STRIP_KEYS: tuple[str, ...] = (
-    "DISPLAY",
-    "WAYLAND_SOCKET",
-    "DBUS_SESSION_BUS_ADDRESS",
-    "NIRI_SOCKET",
-    "HYPRLAND_INSTANCE_SIGNATURE",
-    "SWAYSOCK",
-    "I3SOCK",
+    isolated_environment,
 )
 
 CLICK_BUTTON_CODES: dict[str, str] = {
@@ -35,19 +26,11 @@ def build_space_env(
     space: dict[str, Any],
     base_env: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    env = dict(os.environ if base_env is None else base_env)
-    for key in ISOLATION_STRIP_KEYS:
-        env.pop(key, None)
+    env = isolated_environment(base_env)
+    env.update(scoped_env_summary(space))
     if space.get("sway_socket"):
         env["SWAYSOCK"] = space["sway_socket"]
         env["XDG_RUNTIME_DIR"] = space["runtime_dir"]
-    env["WAYLAND_DISPLAY"] = str(space["wayland_display"])
-    env["GDK_BACKEND"] = "wayland"
-    env["QT_QPA_PLATFORM"] = "wayland"
-    env["SDL_VIDEODRIVER"] = "wayland"
-    env["MOZ_ENABLE_WAYLAND"] = "1"
-    env["XDG_SESSION_DESKTOP"] = "veyra-space"
-    env["VEYRA_SPACE"] = str(space["name"])
     if space.get("clipboard_file"):
         env["VEYRA_SPACE_CLIPBOARD"] = str(space["clipboard_file"])
     return env
@@ -67,9 +50,7 @@ def scoped_env_summary(space: dict[str, Any]) -> dict[str, str]:
 
 def require_running(space: dict[str, Any]) -> None:
     if space.get("status") != "running":
-        raise SpaceError(
-            f"Space '{space['name']}' is not running (run 'veyra space start {space['name']}')."
-        )
+        raise SpaceError(f"Space '{space['name']}' is not running (run 'veyra space start {space['name']}').")
 
 
 def exec_in_space(
@@ -141,26 +122,14 @@ def screenshot_space(
     }
 
 
-def detect_input_tool(candidates: tuple[str, ...], *, dry_run: bool) -> str:
-    for tool in candidates:
-        if shutil.which(tool):
-            return tool
-    if dry_run:
-        return candidates[0]
-    listed = ", ".join(candidates)
-    raise SpaceDependencyError(f"No Wayland input tool found in PATH (install one of: {listed}).")
-
-
-def build_input_command(action: str, args: list[str], *, dry_run: bool) -> tuple[str, list[str]]:
+def build_input_command(action: str, args: list[str]) -> list[str]:
     if action == "type":
         if not args:
             raise SpaceValidationError("Input 'type' requires text.")
         text = " ".join(args)
-        # Headless seats gain keyboard capability when wtype connects. Give
-        # clients time to bind the seat before sending the first keystroke.
         cmd = ["wtype", "-s", "250", "-d", "10"]
         cmd.extend(["--", text] if text.startswith("-") else [text, "-s", "80"])
-        return detect_input_tool(("wtype",), dry_run=dry_run), cmd
+        return cmd
 
     if action == "key":
         if not args:
@@ -172,7 +141,7 @@ def build_input_command(action: str, args: list[str], *, dry_run: bool) -> tuple
         for mod in reversed(args[:-1]):
             cmd.extend(["-m", mod])
         cmd.extend(["-s", "80"])
-        return detect_input_tool(("wtype",), dry_run=dry_run), cmd
+        return cmd
 
     if action == "move":
         if len(args) != 2:
@@ -182,8 +151,7 @@ def build_input_command(action: str, args: list[str], *, dry_run: bool) -> tuple
             y = int(args[1])
         except ValueError as exc:
             raise SpaceValidationError("Input 'move' coordinates must be integers.") from exc
-        return detect_input_tool(("swaymsg",),dry_run=dry_run), [
-            "swaymsg","seat","seat0","cursor","set",str(x),str(y)]
+        return ["swaymsg", "seat", "seat0", "cursor", "set", str(x), str(y)]
 
     if action == "click":
         button = args[0].lower() if args else "left"
@@ -192,12 +160,9 @@ def build_input_command(action: str, args: list[str], *, dry_run: bool) -> tuple
                 f"Unsupported mouse button '{button}' (expected left, right, or middle)."
             )
         code = CLICK_BUTTON_CODES[button]
-        return detect_input_tool(("swaymsg",),dry_run=dry_run), [
-            "swaymsg",f"seat seat0 cursor press {code}; seat seat0 cursor release {code}"]
+        return ["swaymsg", f"seat seat0 cursor press {code}; seat seat0 cursor release {code}"]
 
-    raise SpaceValidationError(
-        f"Unsupported input action '{action}' (expected type, key, move, or click)."
-    )
+    raise SpaceValidationError(f"Unsupported input action '{action}' (expected type, key, move, or click).")
 
 
 def input_space(
@@ -207,7 +172,10 @@ def input_space(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     space = get_space(name)
-    tool, command = build_input_command(action, list(args), dry_run=dry_run)
+    command = build_input_command(action, args)
+    tool = command[0]
+    if not dry_run and not shutil.which(tool):
+        raise SpaceDependencyError(f"{tool} is required for {action} input.")
 
     if dry_run:
         return {
@@ -320,7 +288,7 @@ def attach_space(
 ) -> dict[str, Any]:
     space = get_space(name)
     viewer = detect_vnc_viewer(dry_run=dry_run)
-    command = [viewer,"-SendClipboard=0","-AcceptClipboard=0","-SendPrimary=0","-SetPrimary=0"]
+    command = [viewer, "-SendClipboard=0", "-AcceptClipboard=0", "-SendPrimary=0", "-SetPrimary=0"]
     if fullscreen:
         command.append("-FullScreen")
     command.append(str(space["vnc_socket"]))

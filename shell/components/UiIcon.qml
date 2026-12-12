@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Controls.impl as Impl
 import "../config"
 
-// Use Qt's mask tint so currentColor SVGs work with both palettes and software rendering.
 Item {
     id: icon
     property string name: ""

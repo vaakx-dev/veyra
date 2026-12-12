@@ -11,7 +11,6 @@ import Quickshell.Services.UPower
 import Quickshell.Wayland
 import "../config"
 
-// Both triggers sit on the right. A direct Wi-Fi shortcut skips the parent page.
 PanelWindow {
     id: popover
 
@@ -155,7 +154,6 @@ PanelWindow {
     color: "transparent"
 
     readonly property bool wifiOpen: open && page === "Wi-Fi" && !!wifi && Networking.wifiEnabled && Networking.wifiHardwareEnabled
-    // NetworkManager can see access points that Quickshell hides until its scanner is enabled.
     Binding {
         target: popover.wifi
         property: "scannerEnabled"
@@ -187,7 +185,6 @@ PanelWindow {
         }
     }
 
-    // Keep the last requested value during a drag, even if the backend is slow.
     component Writer: Process {
         id: writer
         required property var prefix
@@ -231,7 +228,6 @@ PanelWindow {
         property bool more: false
         hoverEnabled: true
         padding: 7
-        // Basic.Button adds 2 px per side, squeezing a 16 px icon into 12 px.
         horizontalPadding: iconOnly ? padding : padding + 2
         readonly property bool iconOnly: !text && !detail && !!glyph
         implicitHeight: iconOnly ? 30 : 34

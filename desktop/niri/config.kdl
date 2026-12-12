@@ -53,6 +53,5 @@ include optional=true "~/.config/veyra/niri-shortcuts.kdl"
 include optional=true "~/.config/veyra/niri-theme.kdl"
 include optional=true "~/.config/veyra/niri-appearance.kdl"
 include optional=true "~/.config/veyra/niri.kdl"
-// Niri uses the first matching output. Keep user rules above these defaults.
 include optional=true "~/.config/veyra/niri-display-settings.kdl"
 include optional=true "~/.config/veyra/niri-displays.kdl"

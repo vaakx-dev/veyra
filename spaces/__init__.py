@@ -7,24 +7,26 @@ from spaces.bridge import (
     screenshot_space,
 )
 from spaces.manager import (
-    SpaceDependencyError,
-    SpaceError,
-    SpaceExistsError,
-    SpaceNotFoundError,
-    SpaceValidationError,
     build_compositor_plan,
     build_wayvnc_plan,
     create_space,
     destroy_space,
     detect_compositor,
+    start_space,
+    stop_space,
+)
+from spaces.state import (
+    SpaceDependencyError,
+    SpaceError,
+    SpaceExistsError,
+    SpaceNotFoundError,
+    SpaceValidationError,
     get_space,
     is_pid_alive,
     list_spaces,
     space_runtime_dir,
     space_state_path,
     spaces_dir,
-    start_space,
-    stop_space,
     validate_space_name,
 )
 

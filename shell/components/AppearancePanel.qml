@@ -182,7 +182,6 @@ PanelWindow {
                         policy: scroll.contentHeight > scroll.height ? Controls.ScrollBar.AsNeeded : Controls.ScrollBar.AlwaysOff
                     }
 
-                    // Reveal keyboard navigation targets even on a short display.
                     Connections {
                         target: scroll.Window.window
                         function onActiveFocusItemChanged() {

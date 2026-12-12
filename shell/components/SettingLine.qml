@@ -16,6 +16,22 @@ Item {
     implicitHeight: Math.max(entry.kind === "section" ? 47 : 52, loader.implicitHeight + 12)
     function flash() { pulse.restart() }
 
+    FontMetrics {
+        id: optionMetrics
+        font.family: Theme.fontSans
+        font.pixelSize: Theme.sizeSm
+        font.weight: Font.Medium
+    }
+    readonly property real controlLimit: width * 0.68
+    readonly property real segmentWidth: {
+        if (entry.kind !== "choice") return 0
+        const widths = entry.options.map(label => optionMetrics.advanceWidth(label))
+        const cell = Math.ceil(Math.max(...widths)) + 22
+        return Math.max(144, cell * widths.length)
+    }
+    readonly property bool segmented: entry.kind === "choice"
+        && entry.options.length <= 5 && segmentWidth <= controlLimit
+
     Rectangle {
         id: highlight
         anchors.fill: parent
@@ -95,10 +111,11 @@ Item {
                 Label { Layout.fillWidth: true; visible: !!text; text: line.entry.hint || ""; color: Theme.fgMuted; font.pixelSize: Theme.sizeXs; wrapMode: Text.Wrap }
             }
             Loader {
-                Layout.maximumWidth: line.width * 0.68
+                Layout.maximumWidth: line.controlLimit
+                Layout.preferredWidth: line.segmented ? line.segmentWidth : implicitWidth
                 sourceComponent: {
                     switch (line.entry.kind) {
-                    case "choice": return line.entry.options.length > 5 || line.entry.options.length * (Math.max(...line.entry.options.map(v=>v.length))*7+22) > line.width*0.68 ? dropdown : choices
+                    case "choice": return line.segmented ? choices : dropdown
                     case "edit": return editor
                     case "forget": return forget
                     case "link": return link
@@ -152,7 +169,6 @@ Item {
     Component {
         id: choices
         Ui.LabeledSegmentedControl {
-            implicitWidth: Math.min(line.width * 0.68, Math.max(144, items.length * (Math.max(...items.map(v=>v.label.length))*7 + 22)))
             track: Theme.surface
             accessibleTitle: line.entry.label
             items: (line.entry.options || []).map(v=>({id:v,label:v}))

@@ -21,44 +21,51 @@ from installer.bootloader import (
     generate_limine_conf,
     generate_limine_snapper_sync_script,
 )
-from installer.disk import BTRFS_MOUNT_OPTS, build_disk_plan, list_candidate_disks
-from installer.hardware import GPU_PACKAGES, LAPTOP_PACKAGES, NVIDIA_KMS_MODULES, detect_hardware
+from installer.chroot import (
+    _cleanup_mount,
+    add_mkinitcpio_modules,
+    configure_mkinitcpio_fast_compression,
+    enable_locale_in_gen,
+    persist_live_nm_connections,
+    set_chroot_passwords,
+    strip_fstab_subvolid,
+)
+from installer.disk import BTRFS_MOUNT_OPTS, build_disk_plan
+from installer.disk_probe import list_candidate_disks
+from installer.hardware import (
+    GPU_PACKAGES,
+    LAPTOP_PACKAGES,
+    NVIDIA_KMS_MODULES,
+    detect_hardware,
+)
 from installer.network import probe_network, scan_wifi
 from installer.offline import (
     HARDWARE_PACMAN_TIMEOUT_SECONDS,
     UNPACK_PROGRESS_END,
     UNPACK_PROGRESS_START,
+    _cleanup_live_iso_files,
     _compute_unpack_progress,
+    _copy_host_pacman_keyring,
+    _ensure_target_kernel_and_ucode,
     _estimate_unpacked_bytes,
+    _find_live_squashfs,
     _install_base_system_offline,
     _prepare_hardware_install_packages,
     _run_unsquashfs_with_progress,
 )
-from installer.tui import run_tui_wizard
-from installer.veyra_install import (
+from installer.pacman import (
     DEFAULT_MIRRORS,
-    _cleanup_live_iso_files,
-    _cleanup_mount,
-    _copy_host_pacman_keyring,
     _ensure_mirrorlist,
     _ensure_pacman_keyring,
-    _ensure_target_kernel_and_ucode,
-    _find_live_squashfs,
-    _run_logged,
-    add_mkinitcpio_modules,
-    build_install_plan,
     build_pacstrap_pacman_conf,
-    configure_mkinitcpio_fast_compression,
-    enable_locale_in_gen,
     enable_multilib_in_pacman_conf,
-    execute_install_plan,
-    load_app_catalog,
-    load_base_packages,
-    persist_live_nm_connections,
-    set_chroot_passwords,
     set_pacman_parallel_downloads,
-    strip_fstab_subvolid,
 )
+from installer.plan import build_install_plan
+from installer.probe import load_app_catalog, load_base_packages
+from installer.runner import _run_logged
+from installer.tui import run_tui_wizard
+from installer.veyra_install import execute_install_plan
 
 
 class TestHardwareDetection(unittest.TestCase):
@@ -724,7 +731,7 @@ class TestInstallerHelpers(unittest.TestCase):
             self.assertTrue(any(e.get("type") == "log" and "Unpacking system image... 100%" in str(e.get("line", "")) for e in events))
 
     def test_set_chroot_passwords_uses_stdin_not_argv(self) -> None:
-        with mock.patch("installer.veyra_install.subprocess.run") as run_mock:
+        with mock.patch("installer.chroot.subprocess.run") as run_mock:
             set_chroot_passwords("/mnt", "alex", "s3cr3t!")
         run_mock.assert_called_once()
         args, kwargs = run_mock.call_args
@@ -782,8 +789,7 @@ class TestInstallerHelpers(unittest.TestCase):
                 if progress_cb is not None:
                     progress_cb({"type": "log", "line": f"ran {cmd[0]}"})
 
-            with mock.patch("installer.veyra_install._run_logged", side_effect=fake_run_logged):
-                initialized = _ensure_pacman_keyring(progress_cb=events.append, pubring_path=pubring)
+            initialized = _ensure_pacman_keyring(progress_cb=events.append, pubring_path=pubring, run_fn=fake_run_logged)
             self.assertTrue(initialized)
             self.assertEqual(
                 called,
@@ -797,8 +803,7 @@ class TestInstallerHelpers(unittest.TestCase):
             pubring.parent.mkdir(parents=True, exist_ok=True)
             pubring.write_bytes(b"pubring")
             called.clear()
-            with mock.patch("installer.veyra_install._run_logged", side_effect=fake_run_logged):
-                skipped = _ensure_pacman_keyring(pubring_path=pubring)
+            skipped = _ensure_pacman_keyring(pubring_path=pubring, run_fn=fake_run_logged)
             self.assertFalse(skipped)
             self.assertEqual(called, [])
 
@@ -838,8 +843,8 @@ class TestInstallerHelpers(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
         with (
-            mock.patch("installer.veyra_install.subprocess.run", side_effect=fake_run),
-            mock.patch("installer.veyra_install.time.sleep") as sleep_mock,
+            mock.patch("installer.chroot.subprocess.run", side_effect=fake_run),
+            mock.patch("installer.chroot.time.sleep") as sleep_mock,
         ):
             _cleanup_mount("/mnt")
 
@@ -862,7 +867,7 @@ class TestInstallerHelpers(unittest.TestCase):
         fake_proc.wait.return_value = 1
 
         long_cmd = ["pacstrap", "-K", "/mnt", *(f"pkg-{i}" for i in range(56))]
-        with mock.patch("installer.veyra_install.subprocess.Popen", return_value=fake_proc) as popen_mock:
+        with mock.patch("installer.runner.subprocess.Popen", return_value=fake_proc) as popen_mock:
             with self.assertRaises(RuntimeError) as ctx:
                 _run_logged(long_cmd, progress_cb=events.append)
         self.assertEqual(popen_mock.call_args.kwargs.get("stdin"), subprocess.DEVNULL)
@@ -884,7 +889,7 @@ class TestInstallerHelpers(unittest.TestCase):
         fake_proc_long = mock.MagicMock()
         fake_proc_long.stdout = io.StringIO(long_line + "\n")
         fake_proc_long.wait.return_value = 2
-        with mock.patch("installer.veyra_install.subprocess.Popen", return_value=fake_proc_long):
+        with mock.patch("installer.runner.subprocess.Popen", return_value=fake_proc_long):
             with self.assertRaises(RuntimeError) as ctx_long:
                 _run_logged(["arch-chroot", "/mnt", "mkinitcpio", "-P"])
         self.assertLessEqual(len(str(ctx_long.exception)), 200)
@@ -1148,9 +1153,8 @@ class TestInstallerEndToEnd(unittest.TestCase):
                 mock.patch("installer.veyra_install._find_live_squashfs", return_value=None),
                 mock.patch("installer.veyra_install._ensure_mirrorlist") as mirror_mock,
                 mock.patch("installer.veyra_install._ensure_pacman_keyring") as keyring_mock,
-                mock.patch("installer.disk.subprocess.run", side_effect=fake_run),
-                mock.patch("installer.veyra_install.subprocess.run", side_effect=fake_run),
-                mock.patch("installer.veyra_install.subprocess.Popen", side_effect=fake_popen),
+                mock.patch("installer.chroot.subprocess.run", side_effect=fake_run),
+                mock.patch("installer.runner.subprocess.Popen", side_effect=fake_popen),
             ):
                 execute_install_plan(plan, dry_run=False, progress_cb=events.append)
 
@@ -1296,9 +1300,8 @@ class TestInstallerEndToEnd(unittest.TestCase):
                 mock.patch("installer.offline._copy_host_pacman_keyring", return_value=True),
                 mock.patch("installer.veyra_install._ensure_mirrorlist") as mirror_mock,
                 mock.patch("installer.veyra_install._ensure_pacman_keyring") as keyring_mock,
-                mock.patch("installer.disk.subprocess.run", side_effect=fake_run),
-                mock.patch("installer.veyra_install.subprocess.run", side_effect=fake_run),
-                mock.patch("installer.veyra_install.subprocess.Popen", side_effect=fake_popen),
+                mock.patch("installer.chroot.subprocess.run", side_effect=fake_run),
+                mock.patch("installer.runner.subprocess.Popen", side_effect=fake_popen),
             ):
                 execute_install_plan(plan, dry_run=False)
 
@@ -1381,9 +1384,8 @@ class TestInstallerEndToEnd(unittest.TestCase):
                 mock.patch("installer.offline._copy_host_pacman_keyring", return_value=True),
                 mock.patch("installer.offline._is_network_reachable", return_value=False),
                 mock.patch("installer.offline.LIVE_BOOTMNT_ROOT", bootmnt),
-                mock.patch("installer.disk.subprocess.run", side_effect=fake_run),
-                mock.patch("installer.veyra_install.subprocess.run", side_effect=fake_run),
-                mock.patch("installer.veyra_install.subprocess.Popen", side_effect=fake_popen),
+                mock.patch("installer.chroot.subprocess.run", side_effect=fake_run),
+                mock.patch("installer.runner.subprocess.Popen", side_effect=fake_popen),
             ):
                 execute_install_plan(plan, dry_run=False)
 

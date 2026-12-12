@@ -54,7 +54,6 @@ Item {
         statusClearTimer.restart()
     }
 
-    // Serialize batches so a second click cannot interrupt a multi-key change.
     property var batches: []
 
     function runVeyra(commands) {

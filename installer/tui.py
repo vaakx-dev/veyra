@@ -11,12 +11,9 @@ except ImportError:
 from installer.hardware import HardwareProfile
 from installer.tui_curses import run_curses_wizard
 from installer.tui_plain import (
-    DEFAULT_KEYMAPS,
-    DEFAULT_TIMEZONES,
     InputFn,
     InstallRunnerFn,
     OutputFn,
-    is_app_available,
     run_plain_wizard,
 )
 

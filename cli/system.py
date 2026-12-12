@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 from cli.agents import sync_agents_hub
-from cli.config import sync_input_settings
+from cli.desktop import sync_input_settings, sync_shortcuts
 from cli.paths import (
     CATALOG_PATH,
     DEFAULT_CONFIG_DIR,
@@ -97,7 +97,6 @@ def deploy_shell_dir(source: Path, target: Path, *, dry_run: bool) -> None:
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         staged = Path(tmp) / target.name
         shutil.copytree(source, staged)
-        # Keep a development checkout's theme defaults and commands together.
         if (staged / "config/Source.js").is_file():
             root = json.dumps(str(source.resolve().parent))
             atomic_write_text(staged / "config/Source.js", f".pragma library\nvar root = {root}\n")
@@ -127,7 +126,6 @@ def ensure_override_stubs(*, dry_run: bool) -> None:
 
 
 def display_defaults(drm: Path = Path("/sys/class/drm")) -> str:
-    # Include disconnected ports too, so plugging in a screen needs no restart.
     connectors = set()
     for status in drm.glob("card*-*/status"):
         match = re.fullmatch(r"card[0-9]+-([A-Za-z0-9-]+)", status.parent.name)
@@ -144,7 +142,6 @@ def cmd_apply(args: list[str]) -> int:
 
     xdg_home = xdg_config_home()
     if not dry_run:
-        from cli.desktop import sync_shortcuts
         sync_input_settings()
         sync_shortcuts()
     for repo_rel, xdg_rel in DESKTOP_DEPLOY_FILES:
@@ -196,7 +193,6 @@ def cmd_request(args: list[str]) -> int:
         return 1
     print(f"Requested command: {format_command(args)}", file=sys.stderr)
     print("Review the request at the shield in the Veyra bar.", file=sys.stderr, flush=True)
-    # Keep the original argv and exit status. Only the session agent handles authentication.
     os.execv("/usr/bin/pkexec", ["pkexec", "--disable-internal-agent", *args])
 
 

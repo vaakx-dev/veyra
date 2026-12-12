@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CLI_PATH = REPO_ROOT / "cli" / "veyra"
@@ -128,6 +129,25 @@ class SpacesManagerAndBridgeTestCase(unittest.TestCase):
         self.assertEqual(env["WAYLAND_DISPLAY"],space["wayland_display"])
         self.assertNotIn("WAYLAND_SOCKET",env)
         self.assertNotIn("DBUS_SESSION_BUS_ADDRESS",env)
+
+    def test_failed_state_write_stops_both_children(self):
+        manager.create_space("rollback")
+        sway, viewer = Mock(pid=101), Mock(pid=102)
+        for child in (sway,viewer):
+            child.poll.return_value = None
+        with (
+            patch.object(manager.shutil, "which", return_value=True),
+            patch.object(manager,"launch",side_effect=[sway,viewer]),
+            patch.object(manager,"connect_sway"),
+            patch.object(manager,"wait_socket"),
+            patch.object(manager,"atomic_write_json",side_effect=OSError("full")),
+            self.assertRaises(OSError),
+        ):
+            manager.start_space("rollback")
+        for child in (viewer,sway):
+            child.terminate.assert_called_once()
+            child.wait.assert_called_once()
+        self.assertEqual(manager.get_space("rollback")["status"],"stopped")
 
     def test_dry_run_plans_manager_and_bridge(self) -> None:
         manager.create_space("plan-box")

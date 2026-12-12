@@ -1,17 +1,20 @@
-"""Settings probes and narrowly scoped operations. Never execute a user-supplied command."""
 from __future__ import annotations
 
 import ipaddress
 import json
+import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from cli.desktop import bindings, change_shortcut
 from cli.paths import REPO_ROOT
+from cli.process import read, run
 
 PROFILE_BUS = "org.freedesktop.UPower.PowerProfiles"
 PROFILE_PATH = "/org/freedesktop/UPower/PowerProfiles"
@@ -26,23 +29,28 @@ SCHEMAS = {
     "proxyUrl": ("org.gnome.system.proxy", "autoconfig-url"),
 }
 NM_FIELDS = {
-    "auto": "connection.autoconnect", "metered": "connection.metered",
-    "private": "802-11-wireless.cloned-mac-address", "dns": "ipv4.dns",
-    "ignoreDns": "ipv4.ignore-auto-dns", "method": "ipv4.method",
-    "address": "ipv4.addresses", "gateway": "ipv4.gateway",
+    "auto": "connection.autoconnect",
+    "metered": "connection.metered",
+    "private": "802-11-wireless.cloned-mac-address",
+    "dns": "ipv4.dns",
+    "ignoreDns": "ipv4.ignore-auto-dns",
+    "method": "ipv4.method",
+    "address": "ipv4.addresses",
+    "gateway": "ipv4.gateway",
 }
 
 
-def run(*args, timeout=6, data=None):
-    return subprocess.run(args, check=True, timeout=timeout, text=True, capture_output=True,
-                          input=data, env=dict(os.environ, LC_ALL="C")).stdout.strip()
-
-
-def read(*args):
-    try:
-        return run(*args, timeout=3)
-    except (OSError, subprocess.SubprocessError):
-        return ""
+def play_feedback() -> None:
+    tone = b"".join(
+        struct.pack("<h", int(2500 * math.sin(i * math.pi / 18) * math.sin(i * math.pi / 1800) ** 2))
+        for i in range(1800)
+    )
+    subprocess.run(
+        ["pw-play", "--raw", "--rate=24000", "--channels=1", "--format=s16", "-"],
+        input=tone,
+        check=True,
+        timeout=4,
+    )
 
 
 def inputs():
@@ -62,43 +70,44 @@ def thresholds(root=Path("/sys/class/power_supply")):
             start_file = battery / "charge_control_start_threshold"
             start = int(start_file.read_text()) if start_file.exists() else 0
             if 0 <= start < end <= 100:
-                found[battery.name] = dict(limit=end, minimum=start + 1)
+                found[battery.name] = {"limit": end, "minimum": start + 1}
         except (OSError, ValueError):
             continue
     return found
 
 
-def charge_limit(battery, value):
+def charge_limit(battery: str, value: str) -> None:
     info = thresholds().get(battery)
     if not info or value not in ("80", "90", "100") or int(value) < info["minimum"]:
         raise ValueError("Unsupported charge threshold")
     path = Path("/sys/class/power_supply") / battery / "charge_control_end_threshold"
-    run(str(REPO_ROOT / "cli/veyra"), "request", "/usr/bin/tee", str(path),
-        timeout=120, data=value + "\n")
+    run(str(REPO_ROOT / "cli/veyra"), "request", "/usr/bin/tee", str(path), timeout=120, data=value + "\n")
     if int(path.read_text()) != int(value):
         raise ValueError("The battery did not accept that limit")
 
 
-def profiles():
+def profiles() -> list[dict[str, str]]:
     text = read("nmcli", "-t", "-f", "UUID,TYPE,NAME,DEVICE", "connection", "show")
     result = []
     for line in text.splitlines():
-        match = re.fullmatch(r"([\da-f-]{36}):(802-11-wireless|802-3-ethernet|vpn|wireguard):(.+):([^:]*)", line)
+        match = re.fullmatch(
+            r"([\da-f-]{36}):(802-11-wireless|802-3-ethernet|vpn|wireguard):(.+):([^:]*)", line
+        )
         if not match:
             continue
         uuid, kind, name, device = match.groups()
-        result.append(dict(uuid=uuid, kind=kind, name=name.replace(r"\:", ":"), device=device))
+        result.append({"uuid": uuid, "kind": kind, "name": name.replace(r"\:", ":"), "device": device})
     return sorted(result, key=lambda item: not item["device"])
 
 
-def network(uuid):
+def network(uuid: str) -> dict[str, str]:
     profile = next(p for p in profiles() if p["uuid"] == uuid)
-    fields = {k: v for k,v in NM_FIELDS.items() if k != "private" or profile["kind"] == "802-11-wireless"}
+    fields = {k: v for k, v in NM_FIELDS.items() if k != "private" or profile["kind"] == "802-11-wireless"}
     lines = run("nmcli", "-e", "no", "-g", ",".join(fields.values()), "connection", "show", "uuid", uuid)
     return dict(zip(fields, lines.splitlines()), uuid=uuid)
 
 
-def change_network(uuid, key, value):
+def change_network(uuid: str, key: str, value: str) -> None:
     profile = next(p for p in profiles() if p["uuid"] == uuid)
     if key == "vpn" and profile["kind"] in ("vpn", "wireguard") and value in ("up", "down"):
         run("nmcli", "-w", "25", "connection", value, "uuid", uuid, timeout=30)
@@ -106,8 +115,12 @@ def change_network(uuid, key, value):
     if key == "apply" and profile["device"]:
         run("nmcli", "device", "reapply", profile["device"])
         return
-    allowed = {"auto": ("yes", "no"), "metered": ("yes", "no", "unknown"),
-               "private": ("random", "permanent", "stable"), "ignoreDns": ("yes", "no")}
+    allowed = {
+        "auto": ("yes", "no"),
+        "metered": ("yes", "no", "unknown"),
+        "private": ("random", "permanent", "stable"),
+        "ignoreDns": ("yes", "no"),
+    }
     if key in allowed and value in allowed[key]:
         params = [NM_FIELDS[key], value]
     elif key == "dns":
@@ -120,39 +133,72 @@ def change_network(uuid, key, value):
             address, _, gateway = value.partition(",")
             if "/" not in address:
                 raise ValueError("Include a prefix, for example 192.168.1.20/24")
-            params = ["ipv4.method", "manual", "ipv4.addresses", str(ipaddress.IPv4Interface(address.strip())),
-                      "ipv4.gateway", str(ipaddress.IPv4Address(gateway.strip())) if gateway.strip() else ""]
+            params = [
+                "ipv4.method",
+                "manual",
+                "ipv4.addresses",
+                str(ipaddress.IPv4Interface(address.strip())),
+                "ipv4.gateway",
+                str(ipaddress.IPv4Address(gateway.strip())) if gateway.strip() else "",
+            ]
     else:
         raise ValueError("Unsupported network change")
     run("nmcli", "connection", "modify", "uuid", uuid, *params)
 
 
-def capabilities():
+def capabilities() -> dict:
     caps = inputs()
     caps["camera"] = any(Path("/sys/class/video4linux").glob("video*"))
     caps["gio"] = bool(shutil.which("gio"))
-    caps["region"] = os.getenv("LC_TIME") or os.getenv("LANG","")
-    caps["language"] = os.getenv("LANG","")
-    for cmd in ("nmcli", "swayidle", "cliphist", "checkupdates", "trash-empty", "pw-play",
-                "wpctl", "localectl", "hostnamectl", "timedatectl", "wlsunset", "brightnessctl"):
-        caps[cmd] = bool(shutil.which(cmd, path=os.getenv("PATH","") + ":" + str(Path.home()/".local/bin")))
+    caps["region"] = os.getenv("LC_TIME") or os.getenv("LANG", "")
+    caps["language"] = os.getenv("LANG", "")
+    for cmd in (
+        "nmcli",
+        "swayidle",
+        "cliphist",
+        "checkupdates",
+        "trash-empty",
+        "pw-play",
+        "wpctl",
+        "localectl",
+        "hostnamectl",
+        "timedatectl",
+        "wlsunset",
+        "brightnessctl",
+    ):
+        caps[cmd] = bool(
+            shutil.which(cmd, path=os.getenv("PATH", "") + ":" + str(Path.home() / ".local/bin"))
+        )
     caps["thresholds"] = thresholds() if shutil.which("pkexec") else {}
-    caps["lid"] = bool(shutil.which("systemd-inhibit") and list(Path("/proc/acpi/button/lid").glob("*/state")))
-    caps["suspend"] = '"yes"' in read("busctl", "call", "org.freedesktop.login1",
-        "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "CanSuspend")
-    caps["profiles"] = bool(read("busctl", "get-property", PROFILE_BUS, PROFILE_PATH, PROFILE_BUS, "ActiveProfile"))
+    caps["lid"] = bool(
+        shutil.which("systemd-inhibit") and list(Path("/proc/acpi/button/lid").glob("*/state"))
+    )
+    caps["suspend"] = '"yes"' in read(
+        "busctl",
+        "call",
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager",
+        "CanSuspend",
+    )
+    caps["profiles"] = bool(
+        read("busctl", "get-property", PROFILE_BUS, PROFILE_PATH, PROFILE_BUS, "ActiveProfile")
+    )
     caps["hostname"] = read("hostnamectl", "--static")
     caps["timezone"] = read("timedatectl", "show", "-p", "Timezone", "--value")
     caps["ntp"] = read("timedatectl", "show", "-p", "NTP", "--value")
-    caps["locales"] = [v for v in read("locale", "-a").splitlines() if v.lower().endswith("utf8") and v != "C.utf8"]
-    caps["snapshots"] = [c for c in ("root", "home") if read("snapper", "-c", c, "list", "--columns", "number")]
+    caps["locales"] = [
+        v for v in read("locale", "-a").splitlines() if v.lower().endswith("utf8") and v != "C.utf8"
+    ]
+    caps["snapshots"] = [
+        c for c in ("root", "home") if read("snapper", "-c", c, "list", "--columns", "number")
+    ]
     caps["apps"] = profiles() if caps["nmcli"] else []
     caps["schemas"] = {}
     for key, schema in SCHEMAS.items():
         if read("gsettings", "writable", *schema) == "true":
             value = read("gsettings", "get", *schema).strip("'")
             caps["schemas"][key] = value
-    # Mutter implements AccessX settings. Do not offer inert GSettings switches on Niri.
     if "GNOME" in os.getenv("XDG_CURRENT_DESKTOP", ""):
         for key in ("stickykeys-enable", "slowkeys-enable"):
             if read("gsettings", "writable", "org.gnome.desktop.a11y.keyboard", key) == "true":
@@ -160,12 +206,12 @@ def capabilities():
     return caps
 
 
-def system_change(key, value):
-    if key in ("stickykeys-enable", "slowkeys-enable") and value in ("true","false"):
+def system_change(key: str, value: str) -> None:
+    if key in ("stickykeys-enable", "slowkeys-enable") and value in ("true", "false"):
         run("gsettings", "set", "org.gnome.desktop.a11y.keyboard", key, value)
     elif key in SCHEMAS:
         if key == "proxy":
-            if value not in ("none","auto","manual"):
+            if value not in ("none", "auto", "manual"):
                 raise ValueError("Invalid proxy type")
         elif key == "proxyHost":
             if not re.fullmatch(r"[a-zA-Z0-9.-]+", value):
@@ -174,50 +220,46 @@ def system_change(key, value):
             if not 1 <= int(value) <= 65535:
                 raise ValueError("Enter a valid port")
         elif key == "proxyUrl":
-            if urlsplit(value).scheme not in ("http","https"):
+            if urlsplit(value).scheme not in ("http", "https"):
                 raise ValueError("Enter a valid proxy URL")
-        elif value not in ("true","false"):
+        elif value not in ("true", "false"):
             raise ValueError("Invalid switch")
         run("gsettings", "set", *SCHEMAS[key], value)
     elif key == "hostname" and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,62}", value):
         run("hostnamectl", "set-hostname", value, timeout=100)
-    elif key == "timezone" and value in run("timedatectl","list-timezones").splitlines():
-        run("timedatectl","set-timezone",value,timeout=100)
+    elif key == "timezone" and value in run("timedatectl", "list-timezones").splitlines():
+        run("timedatectl", "set-timezone", value, timeout=100)
     elif key == "ntp" and value in ("true", "false"):
-        run("timedatectl","set-ntp",value,timeout=100)
-    elif key in ("LANG","LC_TIME","LC_MEASUREMENT") and value in run("locale","-a").splitlines():
-        run("localectl","set-locale",key+"="+value,timeout=100)
+        run("timedatectl", "set-ntp", value, timeout=100)
+    elif key in ("LANG", "LC_TIME", "LC_MEASUREMENT") and value in run("locale", "-a").splitlines():
+        run("localectl", "set-locale", key + "=" + value, timeout=100)
     else:
         raise ValueError("Unsupported value")
 
 
-def cmd_preferences(args):
-    try:
-        action, *values = args
-        result = None
-        if action == "inspect":
-            result = capabilities()
-        elif action == "network":
-            result = network(*values)
-        elif action == "modify":
-            change_network(*values)
-        elif action == "system":
-            system_change(*values)
-        elif action == "limit":
-            charge_limit(*values)
-        elif action == "shortcut":
-            from cli.desktop import change_shortcut
-            change_shortcut(*values)
-        elif action == "bindings":
-            from cli.desktop import bindings
-            result = bindings()
-        elif action == "sound":
-            from cli.session import sound
-            sound()
-        else:
-            raise ValueError("Unknown setting")
-        print(json.dumps(result))
-        return 0
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, StopIteration) as exc:
-        print(str(exc) if isinstance(exc,ValueError) else "Couldn’t apply this setting. Check permissions and device availability.",file=sys.stderr)
+ACTIONS = {
+    "inspect": capabilities,
+    "network": network,
+    "modify": change_network,
+    "system": system_change,
+    "limit": charge_limit,
+    "shortcut": change_shortcut,
+    "bindings": bindings,
+    "sound": play_feedback,
+}
+
+
+def cmd_preferences(args: list[str]) -> int:
+    if not args or args[0] not in ACTIONS:
+        print("Unknown setting", file=sys.stderr)
         return 1
+    try:
+        result = ACTIONS[args[0]](*args[1:])
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    except (OSError, subprocess.SubprocessError, TypeError, StopIteration):
+        print("Couldn’t apply this setting. Check permissions and device availability.", file=sys.stderr)
+        return 1
+    print(json.dumps(result))
+    return 0

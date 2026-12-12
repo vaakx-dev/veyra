@@ -13,9 +13,10 @@ from installer.chroot import (
     render_greetd_service_dropin,
     render_greeter_niri_config,
 )
-from installer.disk import DiskPlan, build_disk_plan, detect_live_boot_disks, parent_disk_path
+from installer.disk import DiskPlan, build_disk_plan
+from installer.disk_probe import detect_live_boot_disks, parent_disk_path
 from installer.hardware import HardwareProfile, detect_hardware
-from installer.pacman import LOCAL_REPO_DB_NAME, LOCAL_REPO_DIR
+from installer.pacman import LOCAL_REPO_DB_NAME, LOCAL_REPO_DIR, selected_packages
 from installer.probe import filter_opt_in_apps, load_app_catalog, load_base_packages
 
 PLACEHOLDER_UUID = "00000000-0000-4000-8000-000000000000"
@@ -136,15 +137,8 @@ def build_install_plan(
 
     resolved_local_repo = LOCAL_REPO_DIR if local_repo_dir is None else local_repo_dir
     has_local_repo = (resolved_local_repo / LOCAL_REPO_DB_NAME).is_file()
-    pacman_opt_in = tuple(
-        str(package)
-        for app in selected_apps
-        if app.get("method") == "pacman" and app.get("package")
-        for package in (app["package"], *app.get("dependencies", []))
-    )
-    has_npm_apps = any(app.get("method") == "npm" and app.get("package") for app in selected_apps)
-    npm_runtime = ("nodejs", "npm") if has_npm_apps else ()
-    extra_pkgs = hw.packages + (("yay-bin",) if has_local_repo else ()) + pacman_opt_in + npm_runtime
+    local_packages = ("yay-bin",) if has_local_repo else ()
+    extra_pkgs = (*hw.packages, *local_packages, *selected_packages(selected_apps))
     pacstrap_packages = _merge_packages(base_packages, extra_pkgs)
 
     disk_plan: DiskPlan = build_disk_plan(

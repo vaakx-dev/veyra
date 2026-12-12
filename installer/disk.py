@@ -7,10 +7,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from installer.disk_probe import (
-    LIVE_MOUNT_PREFIXES,
-    detect_live_boot_disks,
-    list_block_devices,
-    list_candidate_disks,
     parent_disk_path,
 )
 

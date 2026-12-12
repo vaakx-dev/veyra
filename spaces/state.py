@@ -40,6 +40,22 @@ class SpaceDependencyError(SpaceError):
     pass
 
 
+ISOLATION_STRIP_KEYS: tuple[str, ...] = (
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "WAYLAND_SOCKET",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "NIRI_SOCKET",
+    "HYPRLAND_INSTANCE_SIGNATURE",
+    "SWAYSOCK",
+    "I3SOCK",
+)
+
+def isolated_environment(base: dict[str,str] | None = None) -> dict[str,str]:
+    source = os.environ if base is None else base
+    return {key: value for key,value in source.items() if key not in ISOLATION_STRIP_KEYS}
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 

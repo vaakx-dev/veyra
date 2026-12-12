@@ -183,3 +183,13 @@ def run_pacstrap(
     finally:
         if temp_pacman_conf is not None and temp_pacman_conf.exists():
             temp_pacman_conf.unlink()
+
+def selected_packages(apps: list[dict]) -> list[str]:
+    packages = []
+    for app in apps:
+        if app.get("method") == "pacman" and app.get("package"):
+            packages.append(app["package"])
+            packages.extend(app.get("dependencies", []))
+    if any(app.get("method") == "npm" and app.get("package") for app in apps):
+        packages.extend(("nodejs", "npm"))
+    return list(dict.fromkeys(packages))

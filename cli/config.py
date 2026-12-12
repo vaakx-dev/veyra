@@ -4,10 +4,10 @@ import json
 import sys
 from typing import Any
 
+from cli.desktop import sync_input_settings
 from cli.paths import (
     DEFAULT_CONFIG_DIR,
     atomic_write_json,
-    atomic_write_text,
     deep_merge,
     load_resolved,
     load_user_override,
@@ -16,49 +16,6 @@ from cli.paths import (
     user_config_dir,
 )
 from cli.theme import sync_theme_files
-
-
-def sync_input_settings() -> None:
-    settings = load_resolved("config.json")
-    options = settings.get("input", {})
-    focus = 'focus-follows-mouse max-scroll-amount="0%"' if settings.get("desktop", {}).get("focus", True) else ""
-    if not isinstance(options, dict):
-        options = {}
-
-    def number(key: str, default: int, low: int, high: int) -> int:
-        value = options.get(key)
-        return value if type(value) is int and low <= value <= high else default
-
-    pad = [item for key, item in (("tap", "tap"), ("natural", "natural-scroll"), ("dwt", "dwt"))
-           if options.get(key, True)]
-    speed = number("pointerSpeed", 50, 0, 100) / 50 - 1
-    rate = number("repeatRate", 35, 1, 100)
-    delay = number("repeatDelay", 250, 100, 1000)
-    layout = options.get("layout", "us")
-    if layout not in ("us", "gb", "de", "fr", "es"):
-        layout = "us"
-    mouse = ['accel-profile "flat"'] if options.get("acceleration") is False else []
-    if options.get("leftHanded"):
-        mouse.append("left-handed")
-    from cli.desktop import layout as desktop_layout
-    content = f'''input {{
-    {focus}
-    keyboard {{
-        xkb {{ layout "{layout}"; }}
-        repeat-delay {delay}
-        repeat-rate {rate}
-    }}
-    touchpad {{
-        {"; ".join(pad)}{";" if pad else ""}
-        accel-speed {speed:.2f}
-    }}
-    mouse {{
-        accel-speed {speed:.2f}
-        {"; ".join(mouse)}{";" if mouse else ""}
-    }}
-}}
-'''
-    atomic_write_text(user_config_dir() / "niri-input.kdl", content + desktop_layout(settings))
 
 
 CONFIG_PRESETS: dict[str, dict[str, Any]] = {

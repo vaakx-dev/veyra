@@ -7,7 +7,7 @@ try:
 except ImportError:
     curses = None
 
-from installer.disk import list_candidate_disks
+from installer.disk_probe import list_candidate_disks
 from installer.hardware import HardwareProfile, detect_hardware
 from installer.network import probe_network
 from installer.tui_curses_steps import (

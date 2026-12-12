@@ -5,7 +5,6 @@ import argparse
 import json
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -15,17 +14,12 @@ if str(REPO_ROOT_DEFAULT) not in sys.path:
 
 from installer.bootloader import build_bootloader_config
 from installer.chroot import (
-    OPT_IN_APP_TIMEOUT_SECONDS,
     _cleanup_mount,
     _install_opt_in_apps_in_chroot,
     add_mkinitcpio_modules,
     configure_mkinitcpio_fast_compression,
     enable_locale_in_gen,
     persist_live_nm_connections,
-    render_greetd_config,
-    render_greetd_pam_config,
-    render_greetd_service_dropin,
-    render_greeter_niri_config,
     set_chroot_passwords,
     strip_fstab_subvolid,
 )
@@ -33,33 +27,17 @@ from installer.disk import DiskPlan, execute_disk_plan
 from installer.hardware import NVIDIA_KMS_MODULES, HardwareProfile
 from installer.network import connect_wifi, scan_wifi
 from installer.offline import (
-    DEFAULT_LINUX_PRESET,
-    LIVE_BOOTMNT_ROOT,
-    LIVE_SQUASHFS_REL,
-    _cleanup_live_iso_files,
-    _copy_host_pacman_keyring,
-    _ensure_target_kernel_and_ucode,
     _find_live_squashfs,
     _install_base_system_offline,
 )
 from installer.pacman import (
-    DEFAULT_MIRRORS,
-    DEFAULT_PARALLEL_DOWNLOADS,
-    LOCAL_REPO_DB_NAME,
     LOCAL_REPO_DIR,
     _configure_target_pacman_conf,
     _ensure_mirrorlist,
-    _ensure_pacman_keyring as _ensure_pacman_keyring_impl,
-    _missing_pacman_packages,
-    _run_pacman_with_retry,
-    build_pacstrap_pacman_conf,
-    enable_multilib_in_pacman_conf,
+    _ensure_pacman_keyring,
     run_pacstrap,
-    set_pacman_parallel_downloads,
 )
 from installer.plan import (
-    ENABLED_SERVICES,
-    PLACEHOLDER_UUID,
     _apply_bootloader_to_plan,
     _detect_root_uuid,
     _run_preflight_checks,
@@ -68,12 +46,8 @@ from installer.plan import (
     format_install_plan,
 )
 from installer.probe import (
-    FALLBACK_TIMEZONES,
     build_probe_payload,
-    filter_opt_in_apps,
-    list_timezones,
     load_app_catalog,
-    load_base_packages,
 )
 from installer.runner import (
     INSTALL_STEPS,
@@ -83,17 +57,6 @@ from installer.runner import (
     _run_logged,
 )
 from installer.tui import run_tui_wizard
-
-
-def _ensure_pacman_keyring(
-    progress_cb: ProgressCallback | None = None,
-    pubring_path: Path | None = None,
-) -> bool:
-    return _ensure_pacman_keyring_impl(
-        progress_cb=progress_cb,
-        pubring_path=pubring_path,
-        run_fn=_run_logged,
-    )
 
 
 def execute_install_plan(

@@ -16,15 +16,14 @@ FloatingWindow {
     function report(text) { store.showStatus(text) }
     Preferences { id: prefs; panel: panel }
     function supported(i) {
-        if (i===3) return !!quick.adapter
-        if (i===2) return !!quick.wifi || prefs.caps.nmcli || !!prefs.schemas.proxy
+        if (pages[i].key === "bluetooth") return !!quick.adapter
+        if (pages[i].key === "network") return !!quick.wifi || prefs.caps.nmcli || !!prefs.schemas.proxy
         return true
     }
     required property var weather
     required property var controls
     required property var quick
     required property var sys
-    required property var bindings
     property bool open: false
     property int page: 0
     signal appearance()
@@ -43,7 +42,7 @@ FloatingWindow {
         if (open) {
             prefs.refresh()
             display.refresh()
-            if (page === 9) associations.running = true
+            if (pageKey === "app") associations.running = true
             quick.refreshBrightness()
             search.setText("")
             body.forceActiveFocus()
@@ -56,20 +55,20 @@ FloatingWindow {
     }
     function show(section) {
         if (display.busy) return
-        const index = pages.findIndex(p => p[0] === section)
+        const index = pages.findIndex(p => p.title === section)
         if (index >= 0) navigate(index)
         open = true
         contentItem.Window.window?.requestActivate()
     }
     function navigate(i, row) {
-        if (page === 0 && i !== 0) display.select(display.index)
+        if (pageKey === "display" && pages[i].key !== "display") display.select(display.index)
         search.setText("")
         page = i
         scroll.contentY = 0
         body.forceActiveFocus()
-        if (i === 0) display.refresh()
-        if (i === 14) info.running = true
-        if (i === 9) associations.running = true
+        if (pageKey === "display") display.refresh()
+        if (pageKey === "system") info.running = true
+        if (pageKey === "app") associations.running = true
         showPage.restart()
         if (row !== undefined) Qt.callLater(() => {
             const item = lines.itemAt(row)
@@ -114,15 +113,24 @@ FloatingWindow {
         stdout: StdioCollector { onStreamFinished: panel.systemInfo = text.trim() }
     }
     readonly property var pages: [
-        ["Displays","hardware/display"], ["Sound","hardware/volume"],
-        ["Wi-Fi & network","hardware/wifi"], ["Bluetooth","hardware/bluetooth"],
-        ["Power & battery","hardware/battery"], ["Keyboard & mouse","hardware/keyboard"],
-        ["Shortcuts","system/key"], ["Desktop","layout/layout-header"],
-        ["Notifications","communication/bell"], ["Apps & defaults","layout/layout-grid-nine"],
-        ["Privacy & security","system/shield"], ["Accessibility","system/eye"],
-        ["Language & time","system/clock"], ["Updates & recovery","actions/refresh"],
-        ["System","system/info"]
+        {key: "display", title: "Displays", icon: "hardware/display", build: displayRows},
+        {key: "sound", title: "Sound", icon: "hardware/volume", build: soundRows},
+        {key: "network", title: "Wi-Fi & network", icon: "hardware/wifi", build: networkRows},
+        {key: "bluetooth", title: "Bluetooth", icon: "hardware/bluetooth", build: bluetoothRows},
+        {key: "power", title: "Power & battery", icon: "hardware/battery", build: powerRows},
+        {key: "input", title: "Keyboard & mouse", icon: "hardware/keyboard", build: inputRows, divider: true},
+        {key: "shortcut", title: "Shortcuts", icon: "system/key", build: shortcutRows},
+        {key: "desktop", title: "Desktop", icon: "layout/layout-header", build: desktopRows, divider: true},
+        {key: "notification", title: "Notifications", icon: "communication/bell", build: notificationRows},
+        {key: "app", title: "Apps & defaults", icon: "layout/layout-grid-nine", build: appRows},
+        {key: "privacy", title: "Privacy & security", icon: "system/shield", build: privacyRows, divider: true},
+        {key: "accessibility", title: "Accessibility", icon: "system/eye", build: accessibilityRows},
+        {key: "region", title: "Language & time", icon: "system/clock", build: regionRows},
+        {key: "update", title: "Updates & recovery", icon: "actions/refresh", build: updateRows, divider: true},
+        {key: "system", title: "System", icon: "system/info", build: systemRows}
     ]
+    readonly property string pageKey: pages[page].key
+
     function set(key,value) { store.runVeyra([["config","set",key,String(value)]]) }
     function terminal(args) { Quickshell.execDetached(["ghostty","--wait-after-command","-e"].concat(args)) }
     function edit(path) { Quickshell.execDetached(["ghostty","-e","micro",path]) }
@@ -192,63 +200,72 @@ FloatingWindow {
         }
         return rows
     }
-    function rows(i) {
-        if (!open) return []
-        switch(i) {
-        case 0: return displayRows()
-        case 1: return [...(sys.pwSink?.audio?audioRows(true):[]),...(mic?.audio?audioRows(false):[]),
+    function soundRows() {
+        return [...(sys.pwSink?.audio?audioRows(true):[]),...(mic?.audio?audioRows(false):[]),
             ...prefs.schema("System sounds","systemSounds"),
             ...(prefs.caps["pw-play"] && sys.pwSink?.audio?[prefs.toggle("Volume feedback","sound.feedback")]:[])]
-        case 2: return [
+    }
+
+    function networkRows() {
+        return [
             ...(quick.wifi && Networking.wifiHardwareEnabled ? [section("Wireless"),
                 toggleRow("Wi-Fi",Networking.wifiEnabled,v=>Networking.wifiEnabled=v),
                 link("Available networks",quick.connected?.name || "Browse",()=>quick.openPopover(false,"Wi-Fi"))]:[]),
             ...prefs.connections(),
             ...(prefs.caps.nmcli ? [link("Network devices","View status",()=>terminal(["nmcli","device","status"]))]:[])]
-        case 3: {
-            const adapter=quick.adapter
-            if (!adapter) return []
-            const rows=[section("Radio"),toggleRow("Bluetooth",adapter.enabled,v=>adapter.enabled=v)]
-            if (adapter.enabled) {
-                rows.push(toggleRow("Discoverable",adapter.discoverable,v=>adapter.discoverable=v),
-                    link("Nearby devices","Search and pair",()=>quick.openPopover(false,"Bluetooth")))
-                for (const d of adapter.devices.values.filter(d=>d.paired))
-                    rows.push(section(d.name),toggleRow("Connected",d.connected,v=>d.connected=v),
-                        {kind:"forget",label:"Remove pairing",value:"Forget",apply:()=>d.forget()})
-            }
-            return rows
+    }
+
+    function bluetoothRows() {
+        const adapter=quick.adapter
+        if (!adapter) return []
+        const rows=[section("Radio"),toggleRow("Bluetooth",adapter.enabled,v=>adapter.enabled=v)]
+        if (adapter.enabled) {
+            rows.push(toggleRow("Discoverable",adapter.discoverable,v=>adapter.discoverable=v),
+                link("Nearby devices","Search and pair",()=>quick.openPopover(false,"Bluetooth")))
+            for (const d of adapter.devices.values.filter(d=>d.paired))
+                rows.push(section(d.name),toggleRow("Connected",d.connected,v=>d.connected=v),
+                    {kind:"forget",label:"Remove pairing",value:"Forget",apply:()=>d.forget()})
         }
-        case 4: {
-            const profiles = { "Power saver":PowerProfile.PowerSaver, Balanced:PowerProfile.Balanced }
-            if (PowerProfiles.hasPerformanceProfile) profiles.Performance=PowerProfile.Performance
-            const rows = [section("Power mode")]
-            if (prefs.caps.profiles) rows.push(choice("Profile",Object.keys(profiles),quick.powerMode,v=>PowerProfiles.profile=profiles[v]))
-            rows.push(...prefs.power(profiles))
-            if (sys.hasBattery) rows.push(section("Battery"),fact(sys.batteryState,sys.batteryPercent+"%"),
-                fact("Estimated time",sys.batteryEstimate || "—"))
-            if (sys.liveBattery) rows.push(fact("Energy",sys.battery.energy.toFixed(1)+" / "+sys.battery.energyCapacity.toFixed(1)+" Wh"),
-                fact("Power",Math.abs(sys.battery.changeRate).toFixed(1)+" W"))
-            if (sys.batteryHealth) rows.push(fact("Battery health",sys.batteryHealth.split(" ")[0]))
-            rows.push(...prefs.idle(),link("Lock session","Lock now",()=>panel.lockNow()))
-            return rows
-        }
-        case 5: {
-            const rows=[section("Keyboard"),
-                choice("Layout",["US","GB","DE","FR","ES"],Config.nested("input","layout","us").toUpperCase(),v=>set("input.layout",v.toLowerCase())),
-                choice("Repeat delay",["250 ms","500 ms","750 ms"],Config.nested("input","repeatDelay",250)+" ms",v=>set("input.repeatDelay",parseInt(v))),
-                choice("Repeat rate",["20","35","50","75"],Config.nested("input","repeatRate",35),v=>set("input.repeatRate",v))]
-            if(controls.light>=0) rows.push(link("Keyboard backlight","Level "+controls.light,()=>controls.cycleKeyboard()))
-            if (!prefs.caps.keyboard) rows.length=0
-            if (prefs.caps.mouse || prefs.caps.touchpad) rows.push(section("Pointer"),
-                level("Pointer speed",Config.nested("input","pointerSpeed",50),v=>set("input.pointerSpeed",v)))
-            if (prefs.caps.mouse) rows.push(inputToggle("Mouse acceleration","acceleration"),prefs.toggle("Left-handed mouse","input.leftHanded"))
-            if (prefs.caps.touchpad) rows.push(section("Touchpad"),inputToggle("Tap to click","tap"),
-                inputToggle("Natural scrolling","natural"),inputToggle("Disable while typing","dwt"))
-            return rows
-        }
-        case 6: return [link("Search all shortcuts","Open guide",()=>panel.shortcuts()),section("Mod is Super · Clear to restore the default"),
+        return rows
+    }
+
+    function powerRows() {
+        const profiles = { "Power saver":PowerProfile.PowerSaver, Balanced:PowerProfile.Balanced }
+        if (PowerProfiles.hasPerformanceProfile) profiles.Performance=PowerProfile.Performance
+        const rows = [section("Power mode")]
+        if (prefs.caps.profiles) rows.push(choice("Profile",Object.keys(profiles),quick.powerMode,v=>PowerProfiles.profile=profiles[v]))
+        rows.push(...prefs.power(profiles))
+        if (sys.hasBattery) rows.push(section("Battery"),fact(sys.batteryState,sys.batteryPercent+"%"),
+            fact("Estimated time",sys.batteryEstimate || "—"))
+        if (sys.liveBattery) rows.push(fact("Energy",sys.battery.energy.toFixed(1)+" / "+sys.battery.energyCapacity.toFixed(1)+" Wh"),
+            fact("Power",Math.abs(sys.battery.changeRate).toFixed(1)+" W"))
+        if (sys.batteryHealth) rows.push(fact("Battery health",sys.batteryHealth.split(" ")[0]))
+        rows.push(...prefs.idle(),link("Lock session","Lock now",()=>panel.lockNow()))
+        return rows
+    }
+
+    function inputRows() {
+        const rows=[section("Keyboard"),
+            choice("Layout",["US","GB","DE","FR","ES"],Config.nested("input","layout","us").toUpperCase(),v=>set("input.layout",v.toLowerCase())),
+            choice("Repeat delay",["250 ms","500 ms","750 ms"],Config.nested("input","repeatDelay",250)+" ms",v=>set("input.repeatDelay",parseInt(v))),
+            choice("Repeat rate",["20","35","50","75"],Config.nested("input","repeatRate",35),v=>set("input.repeatRate",v))]
+        if(controls.light>=0) rows.push(link("Keyboard backlight","Level "+controls.light,()=>controls.cycleKeyboard()))
+        if (!prefs.caps.keyboard) rows.length=0
+        if (prefs.caps.mouse || prefs.caps.touchpad) rows.push(section("Pointer"),
+            level("Pointer speed",Config.nested("input","pointerSpeed",50),v=>set("input.pointerSpeed",v)))
+        if (prefs.caps.mouse) rows.push(inputToggle("Mouse acceleration","acceleration"),prefs.toggle("Left-handed mouse","input.leftHanded"))
+        if (prefs.caps.touchpad) rows.push(section("Touchpad"),inputToggle("Tap to click","tap"),
+            inputToggle("Natural scrolling","natural"),inputToggle("Disable while typing","dwt"))
+        return rows
+    }
+
+    function shortcutRows() {
+        return [link("Search all shortcuts","Open guide",()=>panel.shortcuts()),section("Mod is Super · Clear to restore the default"),
             ...prefs.keys.map(b=>prefs.edit(b.label,b.value,v=>prefs.run("shortcut",b.default,v),b.default!==b.value?b.default:""))]
-        case 7: return [section("Bar"),choice("Position",["Top","Bottom"],Config.barPosition==="top"?"Top":"Bottom",v=>store.setBarPosition(v.toLowerCase())),
+    }
+
+    function desktopRows() {
+        return [section("Bar"),choice("Position",["Top","Bottom"],Config.barPosition==="top"?"Top":"Bottom",v=>store.setBarPosition(v.toLowerCase())),
             {kind:"step",label:"Bar height",value:Config.barHeight,min:24,max:44,apply:d=>store.stepBarHeight(d*2)},
             clockRow(),toggleRow("Reveal extra controls on hover",Config.nested("bar","reveal",true),v=>set("bar.reveal",v)),
             section("Weather"),{kind:"city",label:"Weather location"},section("Launcher"),
@@ -256,14 +273,20 @@ FloatingWindow {
             section("Workspaces"),prefs.pick("Ready workspaces","desktop.workspaces",["1","2","3","4","5","6","7","8","9"],4),
             prefs.toggle("Focus follows mouse","desktop.focus",true),
             prefs.pick("Centre focused window","desktop.center",["never","on-overflow","always"],"never"),link("Layout and window rules","Edit niri.kdl",()=>edit(Config.userDir+"/niri.kdl"))]
-        case 8: return [section("Delivery"),toggleRow("Do not disturb",controls.quiet,v=>controls.quiet=v),
+    }
+
+    function notificationRows() {
+        return [section("Delivery"),toggleRow("Do not disturb",controls.quiet,v=>controls.quiet=v),
             choice("Panel width",["300 px","340 px","400 px"],Config.notificationWidth+" px",v=>set("notifications.width",parseInt(v))),
             link("Notification history","Open",()=>panel.history()),
             prefs.pick("Keep notifications","notifications.retention",["1 hour","1 day","1 week","Session"],"Session"),
             prefs.toggle("Show urgent popups","notifications.urgent",true),
             prefs.toggle("Show latest title on lock screen","notifications.preview"),
             ...notices.sources.map(app=>prefs.member(app,"notifications.blocked",app,true))]
-        case 9: return [section("Applications"),link("Installed applications","List packages",()=>terminal(["pacman","-Qe"])),
+    }
+
+    function appRows() {
+        return [section("Applications"),link("Installed applications","List packages",()=>terminal(["pacman","-Qe"])),
             link("Veyra app catalog","View catalog",()=>terminal([Config.cliPath,"apps","list"])),
             section("Defaults"),...defaults.map(group => {
                 const names = Object.keys(group.apps)
@@ -271,22 +294,37 @@ FloatingWindow {
                     return link(group.label, "Use " + names[0], () => changeApp(group,names[0]))
                 return choice(group.label,names,group.current,value=>changeApp(group,value))
             }),...prefs.startup()]
-        case 10: return [section("Session"),link("Lock screen","Lock now",()=>panel.lockNow()),
+    }
+
+    function privacyRows() {
+        return [section("Session"),link("Lock screen","Lock now",()=>panel.lockNow()),
             fact("Administrator requests","Review in the bar"),section("Clipboard"),
             link("Search clipboard history","Open",()=>panel.clipboard()),...prefs.privacy(),section("Location"),
-            fact("Weather city",weather.place?.name || "Off"),link("Change or clear location","Desktop",()=>navigate(7))]
-        case 11: return [section("Reading"),{kind:"step",label:"Text size",value:Theme.fontSize,min:11,max:16,apply:d=>store.stepFontSize(d)},
+            fact("Weather city",weather.place?.name || "Off"),link("Change or clear location","Desktop",()=>show("Desktop"))]
+    }
+
+    function accessibilityRows() {
+        return [section("Reading"),{kind:"step",label:"Text size",value:Theme.fontSize,min:11,max:16,apply:d=>store.stepFontSize(d)},
             prefs.toggle("High contrast","accessibility.contrast"),prefs.toggle("Large pointer","accessibility.cursor"),
             ...prefs.schema("Sticky keys","stickykeys-enable"),...prefs.schema("Slow keys","slowkeys-enable"),
             section("Motion"),choice("Animation duration",["Off","120 ms","320 ms"],Theme.motionMs ? Theme.motionMs+" ms":"Off",
                 v=>store.setMotion(parseInt(v)||0)),link("Contrast and theme","Appearance",()=>panel.appearance())]
-        case 12: return [...prefs.region(),
-            section("Time"),clockRow(),link("Keyboard layout","Keyboard & mouse",()=>navigate(5))]
-        case 13: return [section("Software"),link("Pending packages","View local list",()=>terminal(["pacman","-Qu"])),
+    }
+
+    function regionRows() {
+        return [...prefs.region(),
+            section("Time"),clockRow(),link("Keyboard layout","Keyboard & mouse",()=>show("Keyboard & mouse"))]
+    }
+
+    function updateRows() {
+        return [section("Software"),link("Pending packages","View local list",()=>terminal(["pacman","-Qu"])),
             link("Veyra installation","Run diagnostics",()=>terminal([Config.cliPath,"doctor"])),
             section("Recovery"),...prefs.maintenance(),link("System snapshots","View snapshots",()=>terminal([Config.cliPath,"snapshot","list"])),
             link("Home snapshots","View snapshots",()=>terminal([Config.cliPath,"snapshot","list","--config","home"]))]
-        case 14: return [section("Device"),fact("Operating system","Veyra Linux · Arch"),fact("Kernel",systemInfo),
+    }
+
+    function systemRows() {
+        return [section("Device"),fact("Operating system","Veyra Linux · Arch"),fact("Kernel",systemInfo),
             fact("Desktop","Niri · Quickshell"),link("Storage","View usage",()=>terminal(["df","-h","/","/home"])),
             ...(prefs.caps.hostname?[prefs.edit("Device name",prefs.caps.hostname,v=>prefs.system("hostname",v))]:[]),
             ...(prefs.caps["trash-empty"]?[choice("Delete old trash",["Never","30 days","90 days"],prefs.get("maintenance.trash",0)?prefs.get("maintenance.trash",0)+" days":"Never",
@@ -294,8 +332,10 @@ FloatingWindow {
             prefs.toggle("Record local maintenance diagnostics","maintenance.diagnostics"),
             section("Configuration"),link("Desktop preferences","config.json",()=>edit(Config.userPath)),
             link("Appearance overrides","theme.json",()=>edit(Theme.userPath)),link("Window manager","niri.kdl",()=>edit(Config.userDir+"/niri.kdl"))]
-        }
-        return []
+    }
+
+    function rows(i) {
+        return open && supported(i) ? pages[i].build() : []
     }
 
     readonly property string query: search.text.trim().toLowerCase()
@@ -304,7 +344,7 @@ FloatingWindow {
         const matches = []
         for (let i=0; i<pages.length; ++i) {
             if (!supported(i)) continue
-            const name = pages[i][0]
+            const name = pages[i].title
             if (name.toLowerCase().includes(query)) matches.push({name, i})
             rows(i).forEach((r,j) => {
                 if (r.label.toLowerCase().includes(query)) matches.push({name:r.label, i, j})
@@ -418,7 +458,7 @@ FloatingWindow {
                                 visible: panel.supported(index)
                                 width: menu.width
                                 Item {
-                                    visible: [5,7,10,13].includes(category.index)
+                                    visible: !!category.modelData.divider
                                     width: parent.width
                                     height: 17
                                     Rectangle { anchors.centerIn: parent; width: parent.width - 18; height: 1; color: Theme.hairline }
@@ -426,8 +466,8 @@ FloatingWindow {
                                 Nav {
                                     id: button
                                     width: parent.width
-                                    text: category.modelData[0]
-                                    glyph: category.modelData[1]
+                                    text: category.modelData.title
+                                    glyph: category.modelData.icon
                                     selected: panel.page === category.index && !panel.query
                                     inRail: true
                                     onHoveredChanged: if (hovered) {
@@ -466,10 +506,10 @@ FloatingWindow {
                     NumberAnimation { id: showPage; target: pageContent; property: "y"; from: 28; to: 24; duration: Theme.motionMs; easing.type: Easing.OutCubic }
                     RowLayout {
                         Layout.fillWidth: true
-                        Layout.bottomMargin: panel.page === 0 ? 18 : 4
+                        Layout.bottomMargin: panel.pageKey === "display" ? 18 : 4
                         Label {
                             Layout.fillWidth: true
-                            text: panel.query ? "Search results" : panel.pages[panel.page][0]
+                            text: panel.query ? "Search results" : panel.pages[panel.page].title
                             font.pixelSize: Theme.sizeXl
                             font.weight: Font.DemiBold
                         }
@@ -485,13 +525,13 @@ FloatingWindow {
                         Nav {
                             required property var modelData
                             Layout.fillWidth: true
-                            glyph: panel.pages[modelData.i][1]
-                            text: modelData.name + (modelData.j === undefined ? "" : "   /   " + panel.pages[modelData.i][0])
+                            glyph: panel.pages[modelData.i].icon
+                            text: modelData.name + (modelData.j === undefined ? "" : "   /   " + panel.pages[modelData.i].title)
                             onClicked: panel.navigate(modelData.i,modelData.j)
                         }
                     }
                     Rectangle {
-                        visible: panel.page === 0 && !panel.query && !!display.current
+                        visible: panel.pageKey === "display" && !panel.query && !!display.current
                         Layout.fillWidth: true
                         implicitHeight: 144
                         radius: Theme.radius
@@ -539,7 +579,7 @@ FloatingWindow {
                         }
                     }
                     Label {
-                        visible: panel.page === 0 && !!display.error
+                        visible: panel.pageKey === "display" && !!display.error
                         text: display.error
                         color: Theme.danger
                         Layout.fillWidth: true

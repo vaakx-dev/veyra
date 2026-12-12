@@ -48,7 +48,6 @@ PanelWindow {
         flow.submit(response.text)
         response.clear()
     }
-    // Never carry a response or an approval gesture over to the next queued request.
     onFlowChanged: {
         failed = false
         later()

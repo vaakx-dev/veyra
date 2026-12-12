@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 from typing import Any
 
-from installer.disk import list_candidate_disks
+from installer.disk_probe import list_candidate_disks
 from installer.hardware import HardwareProfile, detect_hardware
 from installer.network import probe_network
-from installer.tui import DEFAULT_KEYMAPS, is_app_available
+from installer.tui_plain import DEFAULT_KEYMAPS, is_app_available
 
 FALLBACK_TIMEZONES: tuple[str, ...] = (
     "UTC",

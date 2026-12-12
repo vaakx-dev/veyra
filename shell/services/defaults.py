@@ -1,4 +1,3 @@
-"""Read registered desktop handlers and change the selected association via GIO."""
 import configparser
 import json
 import os
@@ -37,7 +36,6 @@ def desktop_info(app):
 
 
 def choices(ids, current):
-    # Some packages register a hidden compatibility ID alongside the launcher.
     groups = {}
     for app in ids:
         name, command, hidden = desktop_info(app)

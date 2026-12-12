@@ -3,7 +3,7 @@ from __future__ import annotations
 import getpass
 from typing import Any, Callable
 
-from installer.disk import list_candidate_disks
+from installer.disk_probe import list_candidate_disks
 from installer.hardware import HardwareProfile, detect_hardware
 
 InputFn = Callable[[str], str]
