@@ -329,10 +329,17 @@ QtObject {
 
         const kind = String(parsed.event || parsed.type || "").toLowerCase()
         if (parsed.percent !== undefined && !isNaN(Number(parsed.percent))) {
-            installPercent = Math.max(0, Math.min(100, Math.round(Number(parsed.percent))))
+            const pct = Math.max(0, Math.min(100, Math.round(Number(parsed.percent))))
+            if (pct > installPercent) installPercent = pct
         } else if (parsed.progress !== undefined && !isNaN(Number(parsed.progress))) {
             const p = Number(parsed.progress)
-            installPercent = Math.max(0, Math.min(100, Math.round(p <= 1 ? p * 100 : p)))
+            const pct = Math.max(0, Math.min(100, Math.round(p <= 1 ? p * 100 : p)))
+            if (pct > installPercent) installPercent = pct
+        }
+
+        if (kind === "progress") {
+            if (parsed.message) appendLog(String(parsed.message))
+            return
         }
 
         if (kind === "step" || parsed.step || parsed.status) {
@@ -343,7 +350,8 @@ QtObject {
             if (parsed.index !== undefined && parsed.total !== undefined && Number(parsed.total) > 0) {
                 const idx = Number(parsed.index)
                 const completed = st === "done" ? idx : Math.max(0, idx - 0.5)
-                installPercent = Math.max(2, Math.min(99, Math.round((completed / Number(parsed.total)) * 100)))
+                const stepPct = Math.max(2, Math.min(99, Math.round((completed / Number(parsed.total)) * 100)))
+                if (stepPct > installPercent) installPercent = stepPct
             }
             if (parsed.message) appendLog(String(parsed.message))
         } else if (kind === "log") {

@@ -52,7 +52,6 @@ from installer.pacman import (
     build_pacstrap_pacman_conf,
     enable_multilib_in_pacman_conf,
     run_pacstrap,
-    set_pacman_disable_download_timeout,
     set_pacman_parallel_downloads,
 )
 from installer.plan import (
@@ -151,6 +150,13 @@ def execute_install_plan(
                 progress_cb=progress_cb,
             )
         else:
+            _emit(
+                progress_cb,
+                {
+                    "type": "log",
+                    "line": "No live squashfs image found; falling back to online pacstrap",
+                },
+            )
             _ensure_mirrorlist(progress_cb=progress_cb)
             _ensure_pacman_keyring(progress_cb=progress_cb)
             local_repo_dir = Path(plan.get("_local_repo_dir") or str(LOCAL_REPO_DIR))

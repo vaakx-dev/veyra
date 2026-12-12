@@ -20,7 +20,7 @@ NVIDIA_KMS_MODULES: tuple[str, ...] = (
 )
 
 GPU_PACKAGES: dict[str, tuple[str, ...]] = {
-    "amd": ("mesa", "vulkan-radeon", "libva-mesa-driver"),
+    "amd": ("mesa", "vulkan-radeon"),
     "intel": ("mesa", "vulkan-intel", "intel-media-driver"),
     "nvidia": ("linux-headers", "nvidia-dkms", "nvidia-utils", "egl-wayland"),
 }

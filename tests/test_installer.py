@@ -20,8 +20,18 @@ from installer.bootloader import (
     generate_limine_snapper_sync_script,
 )
 from installer.disk import BTRFS_MOUNT_OPTS, build_disk_plan, list_candidate_disks
-from installer.hardware import NVIDIA_KMS_MODULES, detect_hardware
+from installer.hardware import GPU_PACKAGES, LAPTOP_PACKAGES, NVIDIA_KMS_MODULES, detect_hardware
 from installer.network import probe_network, scan_wifi
+from installer.offline import (
+    HARDWARE_PACMAN_TIMEOUT_SECONDS,
+    UNPACK_PROGRESS_END,
+    UNPACK_PROGRESS_START,
+    _compute_unpack_progress,
+    _estimate_unpacked_bytes,
+    _install_base_system_offline,
+    _prepare_hardware_install_packages,
+    _run_unsquashfs_with_progress,
+)
 from installer.tui import run_tui_wizard
 from installer.veyra_install import (
     DEFAULT_MIRRORS,
@@ -43,7 +53,6 @@ from installer.veyra_install import (
     load_app_catalog,
     load_base_packages,
     set_chroot_passwords,
-    set_pacman_disable_download_timeout,
     set_pacman_parallel_downloads,
     strip_fstab_subvolid,
 )
@@ -75,7 +84,6 @@ class TestHardwareDetection(unittest.TestCase):
             "amd-ucode",
             "mesa",
             "vulkan-radeon",
-            "libva-mesa-driver",
             "linux-headers",
             "nvidia-dkms",
             "nvidia-utils",
@@ -86,6 +94,7 @@ class TestHardwareDetection(unittest.TestCase):
             "bluez",
         ):
             self.assertIn(pkg, hw.packages)
+        self.assertNotIn("libva-mesa-driver", hw.packages)
         self.assertEqual(hw.env_vars.get("GBM_BACKEND"), "nvidia-drm")
         self.assertEqual(hw.env_vars.get("LIBVA_DRIVER_NAME"), "nvidia")
         self.assertIn("nvidia-drm.modeset=1", hw.kernel_params)
@@ -126,8 +135,9 @@ class TestHardwareDetection(unittest.TestCase):
         self.assertEqual(hw.gpu_vendors, ("amd",))
         self.assertFalse(hw.is_laptop)
         self.assertFalse(hw.is_uefi)
-        for pkg in ("amd-ucode", "mesa", "vulkan-radeon", "libva-mesa-driver"):
+        for pkg in ("amd-ucode", "mesa", "vulkan-radeon"):
             self.assertIn(pkg, hw.packages)
+        self.assertNotIn("libva-mesa-driver", hw.packages)
         self.assertNotIn("brightnessctl", hw.packages)
 
 
@@ -356,36 +366,43 @@ class TestInstallerHelpers(unittest.TestCase):
             if line.strip()
         ]
         self.assertEqual(len(iso_pkgs), len(set(iso_pkgs)))
-        for pkg in (*base_packages, "squashfs-tools", "intel-media-driver"):
+        for pkg in (
+            *base_packages,
+            "squashfs-tools",
+            "intel-ucode",
+            "amd-ucode",
+            *GPU_PACKAGES["amd"],
+            *GPU_PACKAGES["intel"],
+            *LAPTOP_PACKAGES,
+        ):
             self.assertIn(pkg, iso_pkgs)
+        self.assertNotIn("libva-mesa-driver", iso_pkgs)
         iso_pacman = (REPO_ROOT / "iso" / "profile" / "pacman.conf").read_text(encoding="utf-8")
         self.assertIn("ParallelDownloads = 10", iso_pacman)
-        self.assertIn("DisableDownloadTimeout", iso_pacman)
-
-    def test_set_pacman_disable_download_timeout(self) -> None:
-        conf = "[options]\nParallelDownloads = 10\n#DisableDownloadTimeout\n"
-        updated = set_pacman_disable_download_timeout(conf)
-        self.assertIn("\nDisableDownloadTimeout\n", updated)
-        self.assertNotIn("#DisableDownloadTimeout", updated)
-
-        no_key = "[options]\nColor\n"
-        inserted = set_pacman_disable_download_timeout(no_key)
-        self.assertIn("[options]\nDisableDownloadTimeout\nColor\n", inserted)
+        self.assertNotIn("DisableDownloadTimeout", iso_pacman)
+        profiledef = (REPO_ROOT / "iso" / "profile" / "profiledef.sh").read_text(encoding="utf-8")
+        self.assertIn("'-comp' 'zstd'", profiledef)
+        self.assertNotIn("'-comp' 'xz'", profiledef)
 
     def test_find_live_squashfs_and_offline_helpers(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             bootmnt = Path(tmpdir) / "bootmnt"
-            self.assertIsNone(_find_live_squashfs(bootmnt))
+            copytoram = Path(tmpdir) / "copytoram" / "airootfs.sfs"
+            self.assertIsNone(_find_live_squashfs(bootmnt, copytoram_sfs=copytoram))
 
             fallback_sfs = bootmnt / "arch" / "x86_64" / "airootfs.sfs"
             fallback_sfs.parent.mkdir(parents=True)
             fallback_sfs.write_bytes(b"sfs")
-            self.assertEqual(_find_live_squashfs(bootmnt), fallback_sfs)
+            self.assertEqual(_find_live_squashfs(bootmnt, copytoram_sfs=copytoram), fallback_sfs)
 
             preferred_sfs = bootmnt / "veyra" / "x86_64" / "airootfs.sfs"
             preferred_sfs.parent.mkdir(parents=True)
             preferred_sfs.write_bytes(b"sfs")
-            self.assertEqual(_find_live_squashfs(bootmnt), preferred_sfs)
+            self.assertEqual(_find_live_squashfs(bootmnt, copytoram_sfs=copytoram), preferred_sfs)
+
+            copytoram.parent.mkdir(parents=True)
+            copytoram.write_bytes(b"ram-sfs")
+            self.assertEqual(_find_live_squashfs(bootmnt, copytoram_sfs=copytoram), copytoram)
 
             (bootmnt / "veyra" / "boot").mkdir(parents=True)
             (bootmnt / "veyra" / "boot" / "intel-ucode.img").write_bytes(b"intel")
@@ -481,13 +498,134 @@ class TestInstallerHelpers(unittest.TestCase):
         base = "[options]\nArchitecture = auto\n#ParallelDownloads = 5\n#[multilib]\n#Include = /etc/pacman.d/mirrorlist\n"
         conf = build_pacstrap_pacman_conf(base, Path("/opt/veyra/repo"))
         self.assertIn("ParallelDownloads = 10", conf)
+        self.assertNotIn("DisableDownloadTimeout", conf)
         self.assertIn("\n[multilib]\nInclude = /etc/pacman.d/mirrorlist", conf)
         self.assertIn("[veyra-local]", conf)
         self.assertIn("Server = file:///opt/veyra/repo", conf)
 
         without_repo = build_pacstrap_pacman_conf(base, None)
         self.assertIn("ParallelDownloads = 10", without_repo)
+        self.assertNotIn("DisableDownloadTimeout", without_repo)
         self.assertNotIn("[veyra-local]", without_repo)
+
+    def test_offline_install_skips_missing_hw_when_offline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mount_root = Path(tmpdir) / "mnt"
+            mount_root.mkdir()
+            sfs_path = Path(tmpdir) / "airootfs.sfs"
+            sfs_path.write_bytes(b"sfs")
+            hw = detect_hardware(
+                cpuinfo_text="vendor_id : AuthenticAMD\n",
+                lspci_text="01:00.0 3D controller: NVIDIA GeForce RTX 4060\n",
+                power_supply_entries=[],
+                backlight_entries=[],
+                is_uefi=True,
+            )
+            events: list[dict[str, object]] = []
+            with (
+                mock.patch("installer.offline._run_unsquashfs_with_progress"),
+                mock.patch("installer.offline._cleanup_live_iso_files"),
+                mock.patch("installer.offline._ensure_target_kernel_and_ucode"),
+                mock.patch("installer.offline._configure_target_pacman_conf"),
+                mock.patch("installer.offline._copy_host_pacman_keyring", return_value=True),
+                mock.patch("installer.offline._missing_pacman_packages", return_value=["linux-headers", "nvidia-dkms"]),
+                mock.patch("installer.offline._is_network_reachable", return_value=False),
+                mock.patch("installer.offline._run_pacman_with_retry") as pacman_mock,
+            ):
+                _install_base_system_offline(str(mount_root), sfs_path, hw, progress_cb=events.append)
+
+            pacman_mock.assert_not_called()
+            self.assertTrue(
+                any(
+                    e.get("type") == "log" and "Offline install detected; skipping online hardware packages" in str(e.get("line", ""))
+                    for e in events
+                )
+            )
+
+    def test_offline_install_syncs_linux_with_nvidia_dkms_and_handles_failure(self) -> None:
+        self.assertEqual(
+            _prepare_hardware_install_packages(["linux-headers", "nvidia-dkms", "nvidia-utils"]),
+            ["linux", "linux-headers", "nvidia-dkms", "nvidia-utils"],
+        )
+        self.assertEqual(
+            _prepare_hardware_install_packages(["mesa", "vulkan-radeon"]),
+            ["mesa", "vulkan-radeon"],
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mount_root = Path(tmpdir) / "mnt"
+            (mount_root / "etc" / "pacman.d" / "gnupg").mkdir(parents=True)
+            (mount_root / "etc" / "pacman.d" / "gnupg" / "pubring.gpg").write_bytes(b"pub")
+            sfs_path = Path(tmpdir) / "airootfs.sfs"
+            sfs_path.write_bytes(b"sfs")
+            hw = detect_hardware(
+                cpuinfo_text="vendor_id : AuthenticAMD\n",
+                lspci_text="01:00.0 3D controller: NVIDIA GeForce RTX 4060\n",
+                power_supply_entries=[],
+                backlight_entries=[],
+                is_uefi=True,
+            )
+            events: list[dict[str, object]] = []
+            with (
+                mock.patch("installer.offline._run_unsquashfs_with_progress"),
+                mock.patch("installer.offline._cleanup_live_iso_files"),
+                mock.patch("installer.offline._ensure_target_kernel_and_ucode"),
+                mock.patch("installer.offline._configure_target_pacman_conf"),
+                mock.patch("installer.offline._copy_host_pacman_keyring", return_value=True),
+                mock.patch(
+                    "installer.offline._missing_pacman_packages",
+                    return_value=["linux-headers", "nvidia-dkms", "nvidia-utils", "egl-wayland"],
+                ),
+                mock.patch("installer.offline._is_network_reachable", return_value=True),
+                mock.patch("installer.offline._ensure_mirrorlist"),
+                mock.patch(
+                    "installer.offline._run_pacman_with_retry",
+                    side_effect=RuntimeError("pacman timed out after 600s"),
+                ) as pacman_mock,
+            ):
+                _install_base_system_offline(str(mount_root), sfs_path, hw, progress_cb=events.append)
+
+            pacman_mock.assert_called_once_with(
+                str(mount_root),
+                ["linux", "linux-headers", "nvidia-dkms", "nvidia-utils", "egl-wayland"],
+                progress_cb=events.append,
+                timeout=HARDWARE_PACMAN_TIMEOUT_SECONDS,
+            )
+            self.assertTrue(any(e.get("type") == "warn" and "timed out" in str(e.get("message", "")) for e in events))
+
+    def test_unpack_progress_calculation_and_monitor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sfs_path = Path(tmpdir) / "airootfs.sfs"
+            sfs_path.write_bytes(b"x" * 1000)
+            zstd_sb = "Compression zstd\nFilesystem size 1000.00 Kbytes (0.98 Mbytes)\n"
+            xz_sb = "Compression xz\nFilesystem size 1000.00 Kbytes (0.98 Mbytes)\n"
+            self.assertEqual(_estimate_unpacked_bytes(sfs_path, superblock_text=zstd_sb), 1000 * 1024 * 3)
+            self.assertEqual(_estimate_unpacked_bytes(sfs_path, superblock_text=xz_sb), int(1000 * 1024 * 3.6))
+            self.assertEqual(_estimate_unpacked_bytes(sfs_path, superblock_text=""), 3000)
+
+            self.assertEqual(_compute_unpack_progress(0, 1000), (0, UNPACK_PROGRESS_START))
+            self.assertEqual(_compute_unpack_progress(500, 1000), (50, 21))
+            self.assertEqual(_compute_unpack_progress(2000, 1000), (99, 23))
+
+            used_readings = iter([1000, 1500, 1900, 1900])
+            events: list[dict[str, object]] = []
+
+            def fake_run_logged(cmd: list[str], progress_cb: object = None, **kwargs: object) -> None:
+                import time
+                time.sleep(0.06)
+
+            with (
+                mock.patch("installer.offline._get_mount_used_bytes", side_effect=lambda _: next(used_readings, 1900)),
+                mock.patch("installer.offline._estimate_unpacked_bytes", return_value=1000),
+                mock.patch("installer.offline._run_logged", side_effect=fake_run_logged),
+            ):
+                _run_unsquashfs_with_progress(tmpdir, sfs_path, progress_cb=events.append, poll_interval=0.01)
+
+            progress_percents = [int(e["percent"]) for e in events if e.get("type") == "progress"]
+            self.assertTrue(progress_percents)
+            self.assertEqual(progress_percents[-1], UNPACK_PROGRESS_END)
+            self.assertEqual(progress_percents, sorted(progress_percents))
+            self.assertTrue(all(UNPACK_PROGRESS_START <= p <= UNPACK_PROGRESS_END for p in progress_percents))
+            self.assertTrue(any(e.get("type") == "log" and "Unpacking system image... 100%" in str(e.get("line", "")) for e in events))
 
     def test_set_chroot_passwords_uses_stdin_not_argv(self) -> None:
         with mock.patch("installer.veyra_install.subprocess.run") as run_mock:
@@ -922,7 +1060,13 @@ class TestInstallerEndToEnd(unittest.TestCase):
             pacman_conf = (mount_root / "etc" / "pacman.conf").read_text(encoding="utf-8")
             self.assertIn("[multilib]", pacman_conf)
             self.assertIn("ParallelDownloads = 10", pacman_conf)
-            self.assertIn("DisableDownloadTimeout", pacman_conf)
+            self.assertNotIn("DisableDownloadTimeout", pacman_conf)
+            self.assertTrue(
+                any(
+                    e.get("type") == "log" and "No live squashfs image found; falling back to online pacstrap" in str(e.get("line", ""))
+                    for e in events
+                )
+            )
 
             npm_calls = [c for c in cmds if len(c) >= 3 and c[2] == "npm"]
             self.assertEqual(len(npm_calls), 1)
@@ -1047,7 +1191,7 @@ class TestInstallerEndToEnd(unittest.TestCase):
             self.assertEqual((mount_root / "boot" / "intel-ucode.img").read_bytes(), b"ucode")
             self.assertFalse((mount_root / "etc" / "mkinitcpio.conf.d" / "archiso.conf").exists())
             pacman_conf = (mount_root / "etc" / "pacman.conf").read_text(encoding="utf-8")
-            self.assertIn("DisableDownloadTimeout", pacman_conf)
+            self.assertNotIn("DisableDownloadTimeout", pacman_conf)
             self.assertIn("ParallelDownloads = 10", pacman_conf)
 
     def test_plain_tui_wizard_fallback(self) -> None:

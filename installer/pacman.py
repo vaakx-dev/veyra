@@ -70,32 +70,6 @@ def set_pacman_parallel_downloads(
     return "\n".join(out) + "\n"
 
 
-def set_pacman_disable_download_timeout(pacman_conf_text: str) -> str:
-    lines = pacman_conf_text.splitlines()
-    out: list[str] = []
-    replaced = False
-    for line in lines:
-        if not replaced and re.match(r"^\s*#?\s*DisableDownloadTimeout\s*$", line):
-            out.append("DisableDownloadTimeout")
-            replaced = True
-            continue
-        out.append(line)
-
-    if not replaced:
-        inserted = False
-        with_insert: list[str] = []
-        for line in out:
-            with_insert.append(line)
-            if not inserted and line.strip() == "[options]":
-                with_insert.append("DisableDownloadTimeout")
-                inserted = True
-        if not inserted:
-            with_insert.append("DisableDownloadTimeout")
-        out = with_insert
-
-    return "\n".join(out) + "\n"
-
-
 def build_pacstrap_pacman_conf(
     base_conf_text: str,
     repo_dir: Path | None = LOCAL_REPO_DIR,
@@ -103,7 +77,6 @@ def build_pacstrap_pacman_conf(
 ) -> str:
     updated = enable_multilib_in_pacman_conf(base_conf_text)
     updated = set_pacman_parallel_downloads(updated, parallel_downloads)
-    updated = set_pacman_disable_download_timeout(updated)
     if repo_dir is None or "[veyra-local]" in updated:
         return updated
     section = (
@@ -151,7 +124,6 @@ def _configure_target_pacman_conf(mount_root: str) -> None:
     original = pacman_conf_path.read_text(encoding="utf-8")
     updated = enable_multilib_in_pacman_conf(original)
     updated = set_pacman_parallel_downloads(updated, DEFAULT_PARALLEL_DOWNLOADS)
-    updated = set_pacman_disable_download_timeout(updated)
     if updated != original:
         pacman_conf_path.write_text(updated, encoding="utf-8")
 
