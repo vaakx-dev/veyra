@@ -245,93 +245,235 @@ FloatingWindow {
     }
 
     function inputRows() {
-        const rows=[section("Keyboard"),
-            choice("Layout",["US","GB","DE","FR","ES"],Config.nested("input","layout","us").toUpperCase(),v=>set("input.layout",v.toLowerCase())),
-            choice("Repeat delay",["250 ms","500 ms","750 ms"],Config.nested("input","repeatDelay",250)+" ms",v=>set("input.repeatDelay",parseInt(v))),
-            choice("Repeat rate",["20","35","50","75"],Config.nested("input","repeatRate",35),v=>set("input.repeatRate",v))]
-        if(controls.light>=0) rows.push(link("Keyboard backlight","Level "+controls.light,()=>controls.cycleKeyboard()))
-        if (!prefs.caps.keyboard) rows.length=0
-        if (prefs.caps.mouse || prefs.caps.touchpad) rows.push(section("Pointer"),
-            level("Pointer speed",Config.nested("input","pointerSpeed",50),v=>set("input.pointerSpeed",v)))
-        if (prefs.caps.mouse) rows.push(inputToggle("Mouse acceleration","acceleration"),prefs.toggle("Left-handed mouse","input.leftHanded"))
-        if (prefs.caps.touchpad) rows.push(section("Touchpad"),inputToggle("Tap to click","tap"),
-            inputToggle("Natural scrolling","natural"),inputToggle("Disable while typing","dwt"))
+        const rows = [
+            section("Keyboard"),
+            choice(
+                "Layout",
+                ["US", "GB", "DE", "FR", "ES"],
+                Config.nested("input", "layout", "us").toUpperCase(),
+                value => set("input.layout", value.toLowerCase())
+            ),
+            choice(
+                "Repeat delay",
+                ["250 ms", "500 ms", "750 ms"],
+                Config.nested("input", "repeatDelay", 250) + " ms",
+                value => set("input.repeatDelay", parseInt(value))
+            ),
+            choice(
+                "Repeat rate",
+                ["20", "35", "50", "75"],
+                Config.nested("input", "repeatRate", 35),
+                value => set("input.repeatRate", value)
+            )
+        ]
+        if (controls.light >= 0) {
+            rows.push(link("Keyboard backlight", "Level " + controls.light, () => controls.cycleKeyboard()))
+        }
+        if (!prefs.caps.keyboard) {
+            rows.length = 0
+        }
+        if (prefs.caps.mouse || prefs.caps.touchpad) {
+            rows.push(
+                section("Pointer"),
+                level("Pointer speed", Config.nested("input", "pointerSpeed", 50), value => set("input.pointerSpeed", value))
+            )
+        }
+        if (prefs.caps.mouse) {
+            rows.push(
+                inputToggle("Mouse acceleration", "acceleration"),
+                prefs.toggle("Left-handed mouse", "input.leftHanded")
+            )
+        }
+        if (prefs.caps.touchpad) {
+            rows.push(
+                section("Touchpad"),
+                inputToggle("Tap to click", "tap"),
+                inputToggle("Natural scrolling", "natural"),
+                inputToggle("Disable while typing", "dwt")
+            )
+        }
         return rows
     }
 
     function shortcutRows() {
-        return [link("Search all shortcuts","Open guide",()=>panel.shortcuts()),section("Mod is Super · Clear to restore the default"),
-            ...prefs.keys.map(b=>prefs.edit(b.label,b.value,v=>prefs.run("shortcut",b.default,v),b.default!==b.value?b.default:""))]
+        return [
+            link("Search all shortcuts", "Open guide", () => panel.shortcuts()),
+            section("Mod is Super · Clear to restore the default"),
+            ...prefs.keys.map(binding => prefs.edit(
+                binding.label,
+                binding.value,
+                value => prefs.run("shortcut", binding.default, value),
+                binding.default !== binding.value ? binding.default : ""
+            ))
+        ]
     }
 
     function desktopRows() {
-        return [section("Bar"),choice("Position",["Top","Bottom"],Config.barPosition==="top"?"Top":"Bottom",v=>store.setBarPosition(v.toLowerCase())),
-            {kind:"step",label:"Bar height",value:Config.barHeight,min:24,max:44,apply:d=>store.stepBarHeight(d*2)},
-            clockRow(),toggleRow("Reveal extra controls on hover",Config.nested("bar","reveal",true),v=>set("bar.reveal",v)),
-            section("Weather"),{kind:"city",label:"Weather location"},section("Launcher"),
-            toggleRow("Show app descriptions",Config.launcherShowDescriptions,v=>set("launcher.showDescriptions",v)),
-            section("Workspaces"),prefs.pick("Ready workspaces","desktop.workspaces",["1","2","3","4","5","6","7","8","9"],4),
-            prefs.toggle("Focus follows mouse","desktop.focus",true),
-            prefs.pick("Centre focused window","desktop.center",["never","on-overflow","always"],"never"),link("Layout and window rules","Edit niri.kdl",()=>edit(Config.userDir+"/niri.kdl"))]
+        return [
+            section("Bar"),
+            choice(
+                "Position",
+                ["Top", "Bottom"],
+                Config.barPosition === "top" ? "Top" : "Bottom",
+                value => store.setBarPosition(value.toLowerCase())
+            ),
+            {
+                kind: "step",
+                label: "Bar height",
+                value: Config.barHeight,
+                min: 24,
+                max: 44,
+                apply: delta => store.stepBarHeight(delta * 2)
+            },
+            clockRow(),
+            toggleRow(
+                "Reveal extra controls on hover",
+                Config.nested("bar", "reveal", true),
+                value => set("bar.reveal", value)
+            ),
+            section("Weather"),
+            { kind: "city", label: "Weather location" },
+            section("Launcher"),
+            toggleRow(
+                "Show app descriptions",
+                Config.launcherShowDescriptions,
+                value => set("launcher.showDescriptions", value)
+            ),
+            section("Workspaces"),
+            prefs.pick("Ready workspaces", "desktop.workspaces", ["1", "2", "3", "4", "5", "6", "7", "8", "9"], 4),
+            prefs.toggle("Focus follows mouse", "desktop.focus", true),
+            prefs.pick("Centre focused window", "desktop.center", ["never", "on-overflow", "always"], "never"),
+            link("Layout and window rules", "Edit niri.kdl", () => edit(Config.userDir + "/niri.kdl"))
+        ]
     }
 
     function notificationRows() {
-        return [section("Delivery"),toggleRow("Do not disturb",controls.quiet,v=>controls.quiet=v),
-            choice("Panel width",["300 px","340 px","400 px"],Config.notificationWidth+" px",v=>set("notifications.width",parseInt(v))),
-            link("Notification history","Open",()=>panel.history()),
-            prefs.pick("Keep notifications","notifications.retention",["1 hour","1 day","1 week","Session"],"Session"),
-            prefs.toggle("Show urgent popups","notifications.urgent",true),
-            prefs.toggle("Show latest title on lock screen","notifications.preview"),
-            ...notices.sources.map(app=>prefs.member(app,"notifications.blocked",app,true))]
+        return [
+            section("Delivery"),
+            toggleRow("Do not disturb", controls.quiet, value => { controls.quiet = value }),
+            choice(
+                "Panel width",
+                ["300 px", "340 px", "400 px"],
+                Config.notificationWidth + " px",
+                value => set("notifications.width", parseInt(value))
+            ),
+            link("Notification history", "Open", () => panel.history()),
+            prefs.pick("Keep notifications", "notifications.retention", ["1 hour", "1 day", "1 week", "Session"], "Session"),
+            prefs.toggle("Show urgent popups", "notifications.urgent", true),
+            prefs.toggle("Show latest title on lock screen", "notifications.preview"),
+            ...notices.sources.map(app => prefs.member(app, "notifications.blocked", app, true))
+        ]
     }
 
     function appRows() {
-        return [section("Applications"),link("Installed applications","List packages",()=>terminal(["pacman","-Qe"])),
-            link("Veyra app catalog","View catalog",()=>terminal([Config.cliPath,"apps","list"])),
-            section("Defaults"),...defaults.map(group => {
+        return [
+            section("Applications"),
+            link("Installed applications", "List packages", () => terminal(["pacman", "-Qe"])),
+            link("Veyra app catalog", "View catalog", () => terminal([Config.cliPath, "apps", "list"])),
+            section("Defaults"),
+            ...defaults.map(group => {
                 const names = Object.keys(group.apps)
-                if (names.length === 1 && group.current === "Unset")
-                    return link(group.label, "Use " + names[0], () => changeApp(group,names[0]))
-                return choice(group.label,names,group.current,value=>changeApp(group,value))
-            }),...prefs.startup()]
+                if (names.length === 1 && group.current === "Unset") {
+                    return link(group.label, "Use " + names[0], () => changeApp(group, names[0]))
+                }
+                return choice(group.label, names, group.current, value => changeApp(group, value))
+            }),
+            ...prefs.startup()
+        ]
     }
 
     function privacyRows() {
-        return [section("Session"),link("Lock screen","Lock now",()=>panel.lockNow()),
-            fact("Administrator requests","Review in the bar"),section("Clipboard"),
-            link("Search clipboard history","Open",()=>panel.clipboard()),...prefs.privacy(),section("Location"),
-            fact("Weather city",weather.place?.name || "Off"),link("Change or clear location","Desktop",()=>show("Desktop"))]
+        return [
+            section("Session"),
+            link("Lock screen", "Lock now", () => panel.lockNow()),
+            fact("Administrator requests", "Review in the bar"),
+            section("Clipboard"),
+            link("Search clipboard history", "Open", () => panel.clipboard()),
+            ...prefs.privacy(),
+            section("Location"),
+            fact("Weather city", weather.place?.name || "Off"),
+            link("Change or clear location", "Desktop", () => show("Desktop"))
+        ]
     }
 
     function accessibilityRows() {
-        return [section("Reading"),{kind:"step",label:"Text size",value:Theme.fontSize,min:11,max:16,apply:d=>store.stepFontSize(d)},
-            prefs.toggle("High contrast","accessibility.contrast"),prefs.toggle("Large pointer","accessibility.cursor"),
-            ...prefs.schema("Sticky keys","stickykeys-enable"),...prefs.schema("Slow keys","slowkeys-enable"),
-            section("Motion"),choice("Animation duration",["Off","120 ms","320 ms"],Theme.motionMs ? Theme.motionMs+" ms":"Off",
-                v=>store.setMotion(parseInt(v)||0)),link("Contrast and theme","Appearance",()=>panel.appearance())]
+        return [
+            section("Reading"),
+            {
+                kind: "step",
+                label: "Text size",
+                value: Theme.fontSize,
+                min: 11,
+                max: 16,
+                apply: delta => store.stepFontSize(delta)
+            },
+            prefs.toggle("High contrast", "accessibility.contrast"),
+            prefs.toggle("Large pointer", "accessibility.cursor"),
+            ...prefs.schema("Sticky keys", "stickykeys-enable"),
+            ...prefs.schema("Slow keys", "slowkeys-enable"),
+            section("Motion"),
+            choice(
+                "Animation duration",
+                ["Off", "120 ms", "320 ms"],
+                Theme.motionMs ? Theme.motionMs + " ms" : "Off",
+                value => store.setMotion(parseInt(value) || 0)
+            ),
+            link("Contrast and theme", "Appearance", () => panel.appearance())
+        ]
     }
 
     function regionRows() {
-        return [...prefs.region(),
-            section("Time"),clockRow(),link("Keyboard layout","Keyboard & mouse",()=>show("Keyboard & mouse"))]
+        return [
+            ...prefs.region(),
+            section("Time"),
+            clockRow(),
+            link("Keyboard layout", "Keyboard & mouse", () => show("Keyboard & mouse"))
+        ]
     }
 
     function updateRows() {
-        return [section("Software"),link("Pending packages","View local list",()=>terminal(["pacman","-Qu"])),
-            link("Veyra installation","Run diagnostics",()=>terminal([Config.cliPath,"doctor"])),
-            section("Recovery"),...prefs.maintenance(),link("System snapshots","View snapshots",()=>terminal([Config.cliPath,"snapshot","list"])),
-            link("Home snapshots","View snapshots",()=>terminal([Config.cliPath,"snapshot","list","--config","home"]))]
+        return [
+            section("Software"),
+            link("Pending packages", "View local list", () => terminal(["pacman", "-Qu"])),
+            link("Veyra installation", "Run diagnostics", () => terminal([Config.cliPath, "doctor"])),
+            section("Recovery"),
+            ...prefs.maintenance(),
+            link("System snapshots", "View snapshots", () => terminal([Config.cliPath, "snapshot", "list"])),
+            link("Home snapshots", "View snapshots", () => terminal([Config.cliPath, "snapshot", "list", "--config", "home"]))
+        ]
     }
 
     function systemRows() {
-        return [section("Device"),fact("Operating system","Veyra Linux · Arch"),fact("Kernel",systemInfo),
-            fact("Desktop","Niri · Quickshell"),link("Storage","View usage",()=>terminal(["df","-h","/","/home"])),
-            ...(prefs.caps.hostname?[prefs.edit("Device name",prefs.caps.hostname,v=>prefs.system("hostname",v))]:[]),
-            ...(prefs.caps["trash-empty"]?[choice("Delete old trash",["Never","30 days","90 days"],prefs.get("maintenance.trash",0)?prefs.get("maintenance.trash",0)+" days":"Never",
-                v=>set("maintenance.trash",parseInt(v)||0),"Permanently removes older items each day")]:[]),
-            prefs.toggle("Record local maintenance diagnostics","maintenance.diagnostics"),
-            section("Configuration"),link("Desktop preferences","config.json",()=>edit(Config.userPath)),
-            link("Appearance overrides","theme.json",()=>edit(Theme.userPath)),link("Window manager","niri.kdl",()=>edit(Config.userDir+"/niri.kdl"))]
+        const rows = [
+            section("Device"),
+            fact("Operating system", "Veyra Linux · Arch"),
+            fact("Kernel", systemInfo),
+            fact("Desktop", "Niri · Quickshell"),
+            link("Storage", "View usage", () => terminal(["df", "-h", "/", "/home"]))
+        ]
+        if (prefs.caps.hostname) {
+            rows.push(prefs.edit("Device name", prefs.caps.hostname, value => prefs.system("hostname", value)))
+        }
+        if (prefs.caps["trash-empty"]) {
+            const trashDays = prefs.get("maintenance.trash", 0)
+            rows.push(
+                choice(
+                    "Delete old trash",
+                    ["Never", "30 days", "90 days"],
+                    trashDays ? trashDays + " days" : "Never",
+                    value => set("maintenance.trash", parseInt(value) || 0),
+                    "Permanently removes older items each day"
+                )
+            )
+        }
+        rows.push(
+            prefs.toggle("Record local maintenance diagnostics", "maintenance.diagnostics"),
+            section("Configuration"),
+            link("Desktop preferences", "config.json", () => edit(Config.userPath)),
+            link("Appearance overrides", "theme.json", () => edit(Theme.userPath)),
+            link("Window manager", "niri.kdl", () => edit(Config.userDir + "/niri.kdl"))
+        )
+        return rows
     }
 
     function rows(i) {
