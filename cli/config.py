@@ -7,6 +7,7 @@ from typing import Any
 from cli.paths import (
     DEFAULT_CONFIG_DIR,
     atomic_write_json,
+    atomic_write_text,
     deep_merge,
     load_resolved,
     load_user_override,
@@ -15,6 +16,40 @@ from cli.paths import (
     user_config_dir,
 )
 from cli.theme import sync_theme_files
+
+
+def sync_input_settings() -> None:
+    options = load_resolved("config.json").get("input", {})
+    if not isinstance(options, dict):
+        options = {}
+
+    def number(key: str, default: int, low: int, high: int) -> int:
+        value = options.get(key)
+        return value if type(value) is int and low <= value <= high else default
+
+    pad = [item for key, item in (("tap", "tap"), ("natural", "natural-scroll"), ("dwt", "dwt"))
+           if options.get(key, True)]
+    speed = number("pointerSpeed", 50, 0, 100) / 50 - 1
+    rate = number("repeatRate", 35, 1, 100)
+    delay = number("repeatDelay", 250, 100, 1000)
+    layout = options.get("layout", "us")
+    if layout not in ("us", "gb", "de", "fr", "es"):
+        layout = "us"
+    content = f'''input {{
+    keyboard {{
+        xkb {{ layout "{layout}"; }}
+        repeat-delay {delay}
+        repeat-rate {rate}
+    }}
+    touchpad {{
+        {"; ".join(pad)}{";" if pad else ""}
+        accel-speed {speed:.2f}
+    }}
+    mouse {{ accel-speed {speed:.2f}; }}
+}}
+'''
+    atomic_write_text(user_config_dir() / "niri-input.kdl", content)
+
 
 CONFIG_PRESETS: dict[str, dict[str, Any]] = {
     "compact": {
@@ -181,6 +216,8 @@ def cmd_config(args: list[str]) -> int:
             return 1
         target = user_config_dir() / "config.json"
         atomic_write_json(target, updated)
+        if key.startswith("input."):
+            sync_input_settings()
         print(f"Set {key} = {value!r} in {target}")
         return 0
 
@@ -188,6 +225,7 @@ def cmd_config(args: list[str]) -> int:
         target = user_config_dir() / "config.json"
         if target.exists():
             target.unlink()
+        sync_input_settings()
         print(f"Reset config overrides ({target})")
         return 0
 

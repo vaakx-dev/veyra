@@ -17,7 +17,12 @@ PanelWindow {
 
     required property var sysStatus
     required property var controls
-    signal toggleSettings()
+    signal toggleSettings(string section)
+    function refreshBrightness() { readBrightness.running = true }
+    function setBrightness(percent) {
+        brightness = percent
+        brightnessWriter.update(percent)
+    }
 
     property bool open: false
     property bool wifiShortcut: false
@@ -226,6 +231,8 @@ PanelWindow {
         property bool more: false
         hoverEnabled: true
         padding: 7
+        // Basic.Button adds 2 px per side, squeezing a 16 px icon into 12 px.
+        horizontalPadding: iconOnly ? padding : padding + 2
         readonly property bool iconOnly: !text && !detail && !!glyph
         implicitHeight: iconOnly ? 30 : 34
         implicitWidth: iconOnly ? 30 : implicitContentWidth + 14
@@ -434,10 +441,11 @@ PanelWindow {
                         onClicked: if (popover.adapter) popover.adapter.enabled = !active
                     }
                     Action {
-                        visible: popover.page === "Quick settings"
                         glyph: "system/settings"
                         Accessible.name: "Settings"
-                        onClicked: popover.toggleSettings()
+                        onClicked: popover.toggleSettings(popover.page === "Wi-Fi" ? "Wi-Fi & network"
+                            : popover.page === popover.powerPage ? "Power & battery"
+                            : popover.page === "Bluetooth" ? "Bluetooth" : "")
                     }
                     Action {
                         visible: popover.page === "Wi-Fi" && popover.wifi && Networking.wifiEnabled
@@ -487,10 +495,7 @@ PanelWindow {
                         label: "Brightness"
                         glyph: "system/sun"
                         level: popover.brightness
-                        onChanged: percent => {
-                            popover.brightness = percent
-                            brightnessWriter.update(percent)
-                        }
+                        onChanged: percent => popover.setBrightness(percent)
                     }
                     Rectangle {
                         Layout.fillWidth: true

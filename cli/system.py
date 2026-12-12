@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 from cli.agents import sync_agents_hub
+from cli.config import sync_input_settings
 from cli.paths import (
     CATALOG_PATH,
     DEFAULT_CONFIG_DIR,
@@ -33,7 +34,7 @@ DESKTOP_DEPLOY_FILES: tuple[tuple[str, str], ...] = (
     ("desktop/micro/settings.json", "micro/settings.json"),
 )
 
-USER_OVERRIDE_STUBS: tuple[str, ...] = ("niri.kdl", "ghostty.conf", "fish.fish")
+USER_OVERRIDE_STUBS: tuple[str, ...] = ("niri.kdl", "ghostty.conf", "fish.fish", "niri-display-settings.kdl")
 
 DOCTOR_BINARIES: tuple[str, ...] = (
     "niri",
@@ -125,6 +126,16 @@ def ensure_override_stubs(*, dry_run: bool) -> None:
         print(f"Created override stub {stub}")
 
 
+def display_defaults(drm: Path = Path("/sys/class/drm")) -> str:
+    # Include disconnected ports too, so plugging in a screen needs no restart.
+    connectors = set()
+    for status in drm.glob("card*-*/status"):
+        match = re.fullmatch(r"card[0-9]+-([A-Za-z0-9-]+)", status.parent.name)
+        if match:
+            connectors.add(match[1])
+    return "".join(f'output "{name}" {{ scale 1; }}\n' for name in sorted(connectors))
+
+
 def cmd_apply(args: list[str]) -> int:
     remaining, dry_run = split_dry_run(args)
     if remaining:
@@ -132,6 +143,8 @@ def cmd_apply(args: list[str]) -> int:
         return 1
 
     xdg_home = xdg_config_home()
+    if not dry_run:
+        sync_input_settings()
     for repo_rel, xdg_rel in DESKTOP_DEPLOY_FILES:
         source = REPO_ROOT / repo_rel
         if not source.is_file():
@@ -141,6 +154,11 @@ def cmd_apply(args: list[str]) -> int:
 
     deploy_shell_dir(REPO_ROOT / "shell", xdg_home / "quickshell" / "veyra", dry_run=dry_run)
     ensure_override_stubs(dry_run=dry_run)
+    defaults = user_config_dir() / "niri-displays.kdl"
+    if dry_run:
+        print(f"[dry-run] generate {defaults}")
+    else:
+        atomic_write_text(defaults, display_defaults())
     rc = sync_agents_hub(dry_run=dry_run)
     if rc != 0:
         return rc

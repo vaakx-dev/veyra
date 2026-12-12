@@ -22,6 +22,32 @@ class VeyraCliTestCase(unittest.TestCase):
         self.xdg_config_home.mkdir(parents=True, exist_ok=True)
         self.user_veyra_dir = self.xdg_config_home / "veyra"
 
+    def test_input_settings_generate_existing_defaults_and_allow_changes(self) -> None:
+        fragment = self.user_veyra_dir / "niri-input.kdl"
+        self.run_cli("config", "set", "input.natural", "false")
+        self.run_cli("config", "set", "input.repeatRate", "50")
+        self.run_cli("config", "set", "input.pointerSpeed", "75")
+        self.run_cli("apply")
+        content = fragment.read_text()
+        self.assertNotIn("natural-scroll", content)
+        self.assertIn("repeat-rate 50", content)
+        self.assertIn("accel-speed 0.50", content)
+        self.run_cli("config", "reset")
+        self.assertIn("natural-scroll", fragment.read_text())
+        self.assertIn("repeat-rate 35", fragment.read_text())
+
+    def test_display_defaults_cover_unused_ports_and_preserve_user_priority(self) -> None:
+        from cli.system import display_defaults
+
+        drm = self.home_dir / "drm"
+        for port in ("card0-eDP-1", "card1-DP-2", "card2-DP-2", "not-a-display"):
+            entry = drm / port
+            entry.mkdir(parents=True)
+            (entry / "status").write_text("disconnected")
+        self.assertEqual(display_defaults(drm), 'output "DP-2" { scale 1; }\noutput "eDP-1" { scale 1; }\n')
+        config = (REPO_ROOT / "desktop/niri/config.kdl").read_text()
+        self.assertLess(config.index("veyra/niri.kdl"), config.index("veyra/niri-displays.kdl"))
+
     def tearDown(self) -> None:
         self._tmp.cleanup()
 

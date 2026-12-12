@@ -1,18 +1,6 @@
+include optional=true "~/.config/veyra/niri-input.kdl"
+
 input {
-    keyboard {
-        xkb {
-            layout "us"
-        }
-        repeat-delay 250
-        repeat-rate 35
-    }
-
-    touchpad {
-        tap
-        natural-scroll
-        dwt
-    }
-
     focus-follows-mouse max-scroll-amount="0%"
 }
 
@@ -150,3 +138,6 @@ binds {
 include optional=true "~/.config/veyra/niri-theme.kdl"
 include optional=true "~/.config/veyra/niri-appearance.kdl"
 include optional=true "~/.config/veyra/niri.kdl"
+// Niri uses the first matching output. Keep user rules above these defaults.
+include optional=true "~/.config/veyra/niri-display-settings.kdl"
+include optional=true "~/.config/veyra/niri-displays.kdl"

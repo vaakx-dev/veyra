@@ -8,6 +8,7 @@ import "../config"
 PanelWindow {
     id: launcher
 
+    signal settingsRequested()
     property bool open: false
     readonly property alias query: panel.query
     property var results: []
@@ -56,6 +57,9 @@ PanelWindow {
             }
         }
 
+        const settings = { name: "Settings", keywords: ["preferences", "displays", "system"] }
+        const score = scoreEntry(settings, q)
+        if (score > 0) scored.push({entry:settings, score, name:"settings"})
         scored.sort(function(a, b) {
             if (a.score !== b.score) return b.score - a.score
             if (a.name < b.name) return -1
@@ -66,6 +70,10 @@ PanelWindow {
         const out = []
         for (let i = 0; i < scored.length; i++) {
             const app = scored[i].entry
+            if (app === settings) {
+                out.push({label: settings.name, glyph: "system/settings", action: "settings"})
+                continue
+            }
             out.push({
                 application: app,
                 label: app.name || "Unnamed",
@@ -105,7 +113,8 @@ PanelWindow {
         emptyText: emptyAction ? "Enter to run in shell · " + launcher.query.trim() : "No applications available"
         onDismiss: launcher.close()
         onActivate: entry => {
-            if (entry) entry.application.execute()
+            if (entry?.action === "settings") launcher.settingsRequested()
+            else if (entry) entry.application.execute()
             else if (emptyAction) Quickshell.execDetached(["sh", "-c", launcher.query.trim()])
             launcher.close()
         }

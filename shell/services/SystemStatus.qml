@@ -1,4 +1,5 @@
 import QtQuick
+import "../config"
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
@@ -7,7 +8,7 @@ import Quickshell.Services.UPower
 Scope {
     id: status
 
-    property string _clockTime: Qt.formatTime(new Date(), "HH:mm")
+    property string _clockTime: Qt.formatTime(new Date(), Config.nested("bar","clock12",false) ? "h:mm AP" : "HH:mm")
     property int _runningSpaceCount: 0
     property int _volumeLevel: -1
     property bool _volumeMuted: false
@@ -114,7 +115,7 @@ Scope {
         running: true
         repeat: true
         onTriggered: {
-            status._clockTime = Qt.formatTime(new Date(), "HH:mm")
+            status._clockTime = Qt.formatTime(new Date(), Config.nested("bar","clock12",false) ? "h:mm AP" : "HH:mm")
         }
     }
 

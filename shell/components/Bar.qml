@@ -183,7 +183,7 @@ PanelWindow {
         spacing: 2
         Tool {
             showHint: false
-            implicitWidth: 52
+            implicitWidth: Config.nested("bar","clock12",false) ? 80 : 52
             label: "Calendar " + bar.sysStatus.clockTime
             onClicked: bar.showClock(false)
             contentItem: Text {
@@ -286,8 +286,8 @@ PanelWindow {
         }
         QuickControls {
             id: quickControls
-            expanded: spacesButton.hovered || hint.length > 0
-            visible: bar.width >= 620
+            expanded: spacesButton.hovered || (Config.nested("bar","reveal",true) && hint.length > 0)
+            visible: bar.width >= 620 && Config.nested("bar","reveal",true)
             height: Math.min(bar.height - 4, 26)
             onError: message => bar.controlError(message)
         }

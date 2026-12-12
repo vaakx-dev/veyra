@@ -38,7 +38,6 @@ ShellRoot {
         if (panel !== spaceSwitcher) spaceSwitcher.open = false
         if (panel !== wifiPopover && wifiPopover.open) wifiPopover.close()
         if (panel !== appearancePanel) appearancePanel.open = false
-        if (panel !== settingsPanel) settingsPanel.open = false
         if (panel !== notifications) notifications.opened = false
     }
 
@@ -151,15 +150,16 @@ ShellRoot {
         id: wifiPopover
         onOpenChanged: if (wifiPopover.open) root.activatePanel(wifiPopover)
         controls: bar.controls
-        onToggleSettings: {
+        onToggleSettings: section => {
             wifiPopover.close()
-            settingsPanel.open = true
+            settingsPanel.show(section)
         }
         sysStatus: sysStatus
     }
 
     Launcher {
         id: launcher
+        onSettingsRequested: settingsPanel.show("")
         onOpenChanged: if (launcher.open) root.activatePanel(launcher)
     }
 
@@ -172,7 +172,7 @@ ShellRoot {
         onTriggerLauncher: launcher.toggle()
         onTriggerKeys: keybindingsOverlay.open()
         onTriggerToggleBar: root.toggleBar()
-        onTriggerSettings: settingsPanel.open = true
+        onTriggerSettings: settingsPanel.show("")
         onTriggerSpaces: spaceSwitcher.toggle()
         onClearNotifications: notifications.clear()
         onTriggerLock: lockscreen.lock()
@@ -209,6 +209,12 @@ ShellRoot {
     }
 
     SettingsPanel {
+        sys: sysStatus
+        quick: wifiPopover
+        bindings: keybindingsOverlay.shortcuts
+        onLockNow: lockscreen.lock()
+        onHistory: notifications.toggle()
+        onClipboard: commandPalette.open(true)
         controls: bar.controls
         onAppearance: appearancePanel.show(false)
         onShortcuts: keybindingsOverlay.open()
@@ -263,6 +269,8 @@ ShellRoot {
 
     IpcHandler {
         target: "settings"
+        function open(): void { settingsPanel.show("") }
+        function section(name: string): void { settingsPanel.show(name) }
         function toggle(): void { settingsPanel.toggle() }
     }
 
