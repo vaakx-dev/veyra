@@ -9,6 +9,7 @@ from typing import Any
 from installer.bootloader import BootloaderConfig, build_bootloader_config
 from installer.chroot import (
     render_greetd_config,
+    render_greetd_pam_config,
     render_greetd_service_dropin,
     render_greeter_niri_config,
 )
@@ -176,6 +177,7 @@ def build_install_plan(
     genfstab_cmd = ["genfstab", "-U", mount_root]
 
     greetd_config = render_greetd_config()
+    greetd_pam_config = render_greetd_pam_config()
     greetd_service_dropin = render_greetd_service_dropin()
     greeter_niri_config = render_greeter_niri_config()
     hosts_content = (
@@ -195,6 +197,7 @@ def build_install_plan(
         f"{mount_root}/etc/sudoers.d/10-wheel": "%wheel ALL=(ALL:ALL) ALL\n",
         f"{mount_root}/etc/greetd/config.toml": greetd_config,
         f"{mount_root}/etc/greetd/niri.kdl": greeter_niri_config,
+        f"{mount_root}/etc/pam.d/greetd": greetd_pam_config,
         f"{mount_root}/etc/systemd/system/greetd.service.d/quiet.conf": greetd_service_dropin,
         f"{mount_root}/etc/snapper/configs/root": disk_plan.snapper_config,
         f"{mount_root}/etc/conf.d/snapper": f'SNAPPER_CONFIGS="{snapper_configs}"\n',

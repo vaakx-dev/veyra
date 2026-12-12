@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -17,6 +18,67 @@ from installer.pacman import (
 from installer.runner import ProgressCallback, _emit, _run_logged
 
 OPT_IN_APP_TIMEOUT_SECONDS = 600
+LIVE_NM_CONNECTIONS_DIR = Path("/etc/NetworkManager/system-connections")
+
+
+def persist_live_nm_connections(
+    mount_root: str,
+    source_dir: Path | None = None,
+    progress_cb: ProgressCallback | None = None,
+) -> list[str]:
+    src = LIVE_NM_CONNECTIONS_DIR if source_dir is None else source_dir
+    if not src.is_dir():
+        return []
+    try:
+        entries = [
+            entry
+            for entry in sorted(src.iterdir(), key=lambda p: p.name)
+            if entry.is_file() and not entry.is_symlink()
+        ]
+    except OSError as exc:
+        _emit(
+            progress_cb,
+            {"type": "warn", "message": f"Failed to read live NetworkManager connections: {exc}"},
+        )
+        return []
+
+    if not entries:
+        return []
+
+    dst_dir = Path(mount_root) / "etc" / "NetworkManager" / "system-connections"
+    dst_dir.mkdir(parents=True, exist_ok=True)
+
+    copied: list[str] = []
+    geteuid = getattr(os, "geteuid", None)
+    chown = getattr(os, "chown", None)
+    is_root = callable(geteuid) and geteuid() == 0
+
+    for entry in entries:
+        dst_file = dst_dir / entry.name
+        try:
+            shutil.copyfile(entry, dst_file)
+            os.chmod(dst_file, 0o600)
+            if is_root and callable(chown):
+                try:
+                    chown(dst_file, 0, 0)
+                except OSError:
+                    pass
+            copied.append(entry.name)
+        except OSError as exc:
+            _emit(
+                progress_cb,
+                {"type": "warn", "message": f"Failed to persist NetworkManager connection {entry.name}: {exc}"},
+            )
+
+    if copied:
+        _emit(
+            progress_cb,
+            {
+                "type": "log",
+                "line": f"Persisted {len(copied)} NetworkManager connection(s) to target system",
+            },
+        )
+    return copied
 
 
 def render_greetd_config() -> str:
@@ -27,6 +89,17 @@ def render_greetd_config() -> str:
         "[default_session]\n"
         "command = \"sh -c 'exec niri -c /etc/greetd/niri.kdl -- quickshell -p /opt/veyra/shell/Greeter.qml >/dev/null 2>&1'\"\n"
         'user = "greeter"\n'
+    )
+
+
+def render_greetd_pam_config() -> str:
+    return (
+        "auth       include      system-local-login\n"
+        "auth       optional     pam_gnome_keyring.so\n"
+        "account    include      system-local-login\n"
+        "password   include      system-local-login\n"
+        "session    include      system-local-login\n"
+        "session    optional     pam_gnome_keyring.so auto_start\n"
     )
 
 

@@ -21,7 +21,9 @@ from installer.chroot import (
     add_mkinitcpio_modules,
     configure_mkinitcpio_fast_compression,
     enable_locale_in_gen,
+    persist_live_nm_connections,
     render_greetd_config,
+    render_greetd_pam_config,
     render_greetd_service_dropin,
     render_greeter_niri_config,
     set_chroot_passwords,
@@ -214,6 +216,8 @@ def execute_install_plan(
             if "nvidia" in hw.gpu_vendors:
                 mk_text = add_mkinitcpio_modules(mk_text, NVIDIA_KMS_MODULES)
             mkinitcpio_path.write_text(mk_text, encoding="utf-8")
+
+        persist_live_nm_connections(mount_root, progress_cb=progress_cb)
         _emit_step(progress_cb, 4, "done")
 
         _emit_step(progress_cb, 5, "running")

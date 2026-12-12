@@ -8,9 +8,12 @@ import "../services"
 PanelWindow {
     id: bar
 
+    required property var sysStatus
+
     signal toggleLauncher()
     signal toggleSpaces()
     signal toggleSettings()
+    signal toggleWifi()
     signal triggerLock()
 
     property string activeSpace: Config.defaultSpace
@@ -33,10 +36,6 @@ PanelWindow {
 
     NiriState {
         id: niri
-    }
-
-    SystemStatus {
-        id: sysStatus
     }
 
     Rectangle {
@@ -97,7 +96,7 @@ PanelWindow {
 
         Text {
             anchors.centerIn: parent
-            text: sysStatus.clockTime
+            text: bar.sysStatus ? bar.sysStatus.clockTime : ""
             color: Theme.fg
             font.family: Theme.fontMono
             font.pixelSize: Theme.sizeSm
@@ -108,14 +107,14 @@ PanelWindow {
             anchors.right: parent.right
             anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 8
+            spacing: 6
 
             Rectangle {
                 visible: Config.spacesEnabled
-                implicitWidth: spaceIndicatorRow.implicitWidth + (sysStatus.runningSpaceCount > 0 ? 10 : 8)
+                implicitWidth: spaceIndicatorRow.implicitWidth + (bar.sysStatus && bar.sysStatus.runningSpaceCount > 0 ? 10 : 8)
                 height: 20
                 radius: Theme.radiusInner
-                color: spaceArea.containsMouse ? Theme.surfaceAlt : (sysStatus.runningSpaceCount > 0 ? Theme.surface : "transparent")
+                color: spaceArea.containsMouse ? Theme.surfaceAlt : (bar.sysStatus && bar.sysStatus.runningSpaceCount > 0 ? Theme.surface : "transparent")
 
                 Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
@@ -128,13 +127,13 @@ PanelWindow {
                         width: 5
                         height: 5
                         radius: 1
-                        color: sysStatus.runningSpaceCount > 0 ? Theme.fg : Theme.fgMuted
-                        opacity: sysStatus.runningSpaceCount > 0 ? 1.0 : 0.6
+                        color: (bar.sysStatus && bar.sysStatus.runningSpaceCount > 0) ? Theme.fg : Theme.fgMuted
+                        opacity: (bar.sysStatus && bar.sysStatus.runningSpaceCount > 0) ? 1.0 : 0.6
                     }
 
                     Text {
-                        visible: sysStatus.runningSpaceCount > 0
-                        text: String(sysStatus.runningSpaceCount)
+                        visible: bar.sysStatus && bar.sysStatus.runningSpaceCount > 0
+                        text: bar.sysStatus ? String(bar.sysStatus.runningSpaceCount) : ""
                         color: Theme.fg
                         font.family: Theme.fontMono
                         font.pixelSize: Theme.sizeXs
@@ -152,44 +151,72 @@ PanelWindow {
             }
 
             Rectangle {
-                visible: sysStatus.volumeLevel >= 0
-                width: 20
+                visible: bar.sysStatus && bar.sysStatus.volumeLevel >= 0
+                width: 22
                 height: 20
                 radius: Theme.radiusInner
                 color: volArea.containsMouse ? Theme.surfaceAlt : "transparent"
 
                 Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
-                Row {
+                Canvas {
+                    id: volumeCanvas
                     anchors.centerIn: parent
-                    spacing: 2
-                    opacity: sysStatus.volumeMuted ? 0.3 : 1.0
+                    width: 14
+                    height: 14
+                    antialiasing: true
 
-                    Rectangle {
-                        width: 2
-                        height: 4
-                        radius: 1
-                        anchors.bottom: parent.bottom
-                        color: (!sysStatus.volumeMuted && sysStatus.volumeLevel > 0) ? Theme.fg : Theme.fgMuted
-                        opacity: sysStatus.volumeLevel > 0 ? 0.9 : 0.35
-                    }
+                    property int level: bar.sysStatus ? bar.sysStatus.volumeLevel : -1
+                    property bool muted: bar.sysStatus ? bar.sysStatus.volumeMuted : false
+                    property color fgColor: Theme.fg
+                    property color mutedColor: Theme.fgMuted
 
-                    Rectangle {
-                        width: 2
-                        height: 7
-                        radius: 1
-                        anchors.bottom: parent.bottom
-                        color: (!sysStatus.volumeMuted && sysStatus.volumeLevel >= 35) ? Theme.fg : Theme.fgMuted
-                        opacity: sysStatus.volumeLevel >= 35 ? 0.9 : 0.35
-                    }
+                    onLevelChanged: requestPaint()
+                    onMutedChanged: requestPaint()
+                    onFgColorChanged: requestPaint()
+                    onMutedColorChanged: requestPaint()
 
-                    Rectangle {
-                        width: 2
-                        height: 10
-                        radius: 1
-                        anchors.bottom: parent.bottom
-                        color: (!sysStatus.volumeMuted && sysStatus.volumeLevel >= 70) ? Theme.fg : Theme.fgMuted
-                        opacity: sysStatus.volumeLevel >= 70 ? 0.9 : 0.35
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.reset()
+                        ctx.clearRect(0, 0, width, height)
+
+                        const strokeColor = muted ? mutedColor : fgColor
+                        ctx.fillStyle = strokeColor
+                        ctx.strokeStyle = strokeColor
+                        ctx.globalAlpha = muted ? 0.55 : 0.92
+                        ctx.lineCap = "round"
+                        ctx.lineJoin = "round"
+
+                        ctx.beginPath()
+                        ctx.moveTo(1.5, 5.2)
+                        ctx.lineTo(4.0, 5.2)
+                        ctx.lineTo(7.2, 2.6)
+                        ctx.lineTo(7.2, 11.4)
+                        ctx.lineTo(4.0, 8.8)
+                        ctx.lineTo(1.5, 8.8)
+                        ctx.closePath()
+                        ctx.fill()
+
+                        if (muted) {
+                            ctx.lineWidth = 1.35
+                            ctx.beginPath()
+                            ctx.moveTo(2.0, 12.0)
+                            ctx.lineTo(12.2, 1.8)
+                            ctx.stroke()
+                        } else {
+                            ctx.lineWidth = 1.3
+                            if (level > 0) {
+                                ctx.beginPath()
+                                ctx.arc(7.4, 7.0, 2.4, -0.72, 0.72, false)
+                                ctx.stroke()
+                            }
+                            if (level >= 55) {
+                                ctx.beginPath()
+                                ctx.arc(7.4, 7.0, 4.6, -0.82, 0.82, false)
+                                ctx.stroke()
+                            }
+                        }
                     }
                 }
 
@@ -198,48 +225,78 @@ PanelWindow {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: sysStatus.toggleMute()
+                    onClicked: if (bar.sysStatus) bar.sysStatus.toggleMute()
                 }
             }
 
-            Item {
-                visible: sysStatus.networkKnown
-                width: 14
+            Rectangle {
+                width: 22
                 height: 20
+                radius: Theme.radiusInner
+                color: wifiArea.containsMouse ? Theme.surfaceAlt : "transparent"
 
-                Row {
+                Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+
+                Canvas {
+                    id: wifiCanvas
                     anchors.centerIn: parent
-                    spacing: 2
-                    opacity: sysStatus.networkOnline ? 0.9 : 0.3
+                    width: 14
+                    height: 14
+                    antialiasing: true
 
-                    Rectangle {
-                        width: 2
-                        height: 4
-                        radius: 1
-                        anchors.bottom: parent.bottom
-                        color: Theme.fgMuted
-                    }
+                    property bool online: bar.sysStatus ? bar.sysStatus.networkOnline : false
+                    property color fgColor: Theme.fg
+                    property color mutedColor: Theme.fgMuted
 
-                    Rectangle {
-                        width: 2
-                        height: 7
-                        radius: 1
-                        anchors.bottom: parent.bottom
-                        color: Theme.fgMuted
-                    }
+                    onOnlineChanged: requestPaint()
+                    onFgColorChanged: requestPaint()
+                    onMutedColorChanged: requestPaint()
 
-                    Rectangle {
-                        width: 2
-                        height: 10
-                        radius: 1
-                        anchors.bottom: parent.bottom
-                        color: Theme.fgMuted
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.reset()
+                        ctx.clearRect(0, 0, width, height)
+
+                        const activeColor = online ? fgColor : mutedColor
+                        ctx.fillStyle = activeColor
+                        ctx.strokeStyle = activeColor
+                        ctx.globalAlpha = online ? 0.92 : 0.45
+                        ctx.lineCap = "round"
+                        ctx.lineWidth = 1.35
+
+                        ctx.beginPath()
+                        ctx.arc(7.0, 11.2, 1.2, 0, Math.PI * 2, false)
+                        ctx.fill()
+
+                        ctx.beginPath()
+                        ctx.arc(7.0, 11.2, 4.0, -Math.PI * 0.77, -Math.PI * 0.23, false)
+                        ctx.stroke()
+
+                        ctx.beginPath()
+                        ctx.arc(7.0, 11.2, 6.9, -Math.PI * 0.77, -Math.PI * 0.23, false)
+                        ctx.stroke()
+
+                        if (!online) {
+                            ctx.globalAlpha = 0.65
+                            ctx.beginPath()
+                            ctx.moveTo(2.0, 12.0)
+                            ctx.lineTo(12.0, 2.0)
+                            ctx.stroke()
+                        }
                     }
+                }
+
+                MouseArea {
+                    id: wifiArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: bar.toggleWifi()
                 }
             }
 
             Item {
-                visible: sysStatus.hasBattery
+                visible: bar.sysStatus && bar.sysStatus.hasBattery
                 width: 20
                 height: 20
 
@@ -252,7 +309,7 @@ PanelWindow {
                         height: 9
                         radius: 2
                         color: "transparent"
-                        border.color: (!sysStatus.batteryCharging && sysStatus.batteryPercent <= 15) ? Theme.danger : Theme.fgMuted
+                        border.color: (bar.sysStatus && !bar.sysStatus.batteryCharging && bar.sysStatus.batteryPercent <= 15) ? Theme.danger : Theme.fgMuted
                         border.width: 1
 
                         Rectangle {
@@ -260,11 +317,11 @@ PanelWindow {
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             anchors.margins: 2
-                            width: Math.max(1, Math.round((parent.width - 4) * (sysStatus.batteryPercent / 100.0)))
+                            width: Math.max(1, Math.round((parent.width - 4) * ((bar.sysStatus ? bar.sysStatus.batteryPercent : 0) / 100.0)))
                             radius: 1
-                            color: sysStatus.batteryCharging
+                            color: (bar.sysStatus && bar.sysStatus.batteryCharging)
                                 ? Theme.fg
-                                : (sysStatus.batteryPercent <= 15 ? Theme.danger : Theme.fgMuted)
+                                : ((bar.sysStatus && bar.sysStatus.batteryPercent <= 15) ? Theme.danger : Theme.fgMuted)
                         }
                     }
 

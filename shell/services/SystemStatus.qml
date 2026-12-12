@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.Pipewire
 
 Scope {
     id: status
@@ -15,20 +16,61 @@ Scope {
     property int _batteryPercent: 0
     property bool _batteryCharging: false
 
+    readonly property var pwSink: Pipewire.defaultAudioSink
+    readonly property bool pwReady: !!(pwSink && pwSink.ready && pwSink.audio)
+
     readonly property string clockTime: _clockTime
     readonly property int runningSpaceCount: _runningSpaceCount
-    readonly property int volumeLevel: _volumeLevel
-    readonly property bool volumeMuted: _volumeMuted
+    readonly property int volumeLevel: pwReady ? Math.max(0, Math.min(100, Math.round(pwSink.audio.volume * 100))) : _volumeLevel
+    readonly property bool volumeMuted: pwReady ? !!pwSink.audio.muted : _volumeMuted
     readonly property bool networkOnline: _networkOnline
     readonly property bool networkKnown: _networkKnown
     readonly property bool hasBattery: _hasBattery
     readonly property int batteryPercent: _batteryPercent
     readonly property bool batteryCharging: _batteryCharging
 
+    PwObjectTracker {
+        objects: Pipewire.defaultAudioSink ? [Pipewire.defaultAudioSink] : []
+    }
+
+    function applyVolume(pct, muted) {
+        if (pct !== undefined && pct !== null && !isNaN(pct)) {
+            _volumeLevel = Math.max(0, Math.min(100, Math.round(pct)))
+        }
+        _volumeMuted = !!muted
+    }
+
+    function parseVolumeOutput(raw) {
+        const trimmed = (raw || "").trim()
+        if (trimmed.length === 0) return false
+        const isMuted = trimmed.indexOf("MUTED") !== -1
+        const match = trimmed.match(/([0-9]+(?:\.[0-9]+)?)/)
+        if (!match) return false
+        const ratio = Math.max(0, Math.min(1, parseFloat(match[1])))
+        applyVolume(Math.round(ratio * 100), isMuted)
+        return true
+    }
+
+    function refreshVolume() {
+        if (pwReady) return
+        if (!volumeProc.running) {
+            volumeProc.running = true
+        }
+    }
+
+    function refreshNetwork() {
+        if (!statusProc.running) {
+            statusProc.running = true
+        }
+    }
+
     function toggleMute() {
-        Quickshell.execDetached(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
-        statusPollTimer.restart()
-        if (!statusProc.running) statusProc.running = true
+        if (pwReady) {
+            pwSink.audio.muted = !pwSink.audio.muted
+            return
+        }
+        if (muteProc.running) muteProc.running = false
+        muteProc.running = true
     }
 
     Component.onCompleted: {
@@ -53,6 +95,26 @@ Scope {
         onTriggered: {
             if (!statusProc.running) statusProc.running = true
             if (!spacesProc.running) spacesProc.running = true
+        }
+    }
+
+    Process {
+        id: volumeProc
+        command: ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                status.parseVolumeOutput(text)
+            }
+        }
+    }
+
+    Process {
+        id: muteProc
+        command: ["sh", "-c", "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle && wpctl get-volume @DEFAULT_AUDIO_SINK@"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                status.parseVolumeOutput(text)
+            }
         }
     }
 

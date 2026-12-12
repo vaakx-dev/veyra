@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import "./config"
 import "./components"
+import "./services"
 
 ShellRoot {
     id: root
@@ -28,13 +29,24 @@ ShellRoot {
         }
     }
 
+    SystemStatus {
+        id: sysStatus
+    }
+
     Bar {
         id: bar
+        sysStatus: sysStatus
         visible: root.barVisible
         onToggleLauncher: launcher.toggle()
         onToggleSpaces: spaceSwitcher.toggle()
         onToggleSettings: settingsPanel.toggle()
+        onToggleWifi: wifiPopover.toggle()
         onTriggerLock: lockscreen.lock()
+    }
+
+    WifiPopover {
+        id: wifiPopover
+        sysStatus: sysStatus
     }
 
     Launcher {
@@ -69,6 +81,7 @@ ShellRoot {
 
     Osd {
         id: osd
+        sysStatus: sysStatus
     }
 
     SettingsPanel {
@@ -131,8 +144,17 @@ ShellRoot {
     IpcHandler {
         target: "osd"
         function showVolume(): void { osd.showVolume() }
+        function showVolumeValue(raw: string): void { osd.showVolumeValue(raw) }
         function showBrightness(): void { osd.showBrightness() }
+        function showBrightnessValue(raw: string): void { osd.showBrightnessValue(raw) }
         function show(label: string, detail: string): void { osd.show(label, detail) }
+    }
+
+    IpcHandler {
+        target: "wifi"
+        function toggle(): void { wifiPopover.toggle() }
+        function open(): void { wifiPopover.openPopover() }
+        function close(): void { wifiPopover.close() }
     }
 
     IpcHandler {

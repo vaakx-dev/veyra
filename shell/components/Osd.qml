@@ -2,16 +2,20 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import "../config"
 
 PanelWindow {
     id: osd
 
+    property var sysStatus: null
     property bool active: false
     property string label: ""
     property string detail: ""
     property real progress: -1
     property bool muted: false
+    property bool _pendingVolume: false
+    property bool _pendingBrightness: false
 
     readonly property bool anchorTop: Config.osdPosition === "top"
 
@@ -24,13 +28,56 @@ PanelWindow {
         hideTimer.restart()
     }
 
+    function _presentVolume(pct, isMuted) {
+        const clamped = Math.max(0, Math.min(100, Math.round(pct)))
+        if (sysStatus) {
+            sysStatus.applyVolume(clamped, isMuted)
+        }
+        osd.show("Volume", isMuted ? "Muted" : (clamped + "%"), isMuted ? 0 : (clamped / 100.0), isMuted)
+    }
+
+    function showVolumeValue(rawText) {
+        const raw = (rawText || "").trim()
+        const isMuted = raw.indexOf("MUTED") !== -1
+        const match = raw.match(/([0-9]+(?:\.[0-9]+)?)/)
+        if (match) {
+            const ratio = Math.max(0, Math.min(1, parseFloat(match[1])))
+            _presentVolume(Math.round(ratio * 100), isMuted)
+        } else if (sysStatus && sysStatus.pwReady) {
+            _presentVolume(sysStatus.volumeLevel, sysStatus.volumeMuted)
+        } else {
+            showVolume()
+        }
+    }
+
     function showVolume() {
-        if (volumeProc.running) volumeProc.running = false
+        if (sysStatus && sysStatus.pwReady) {
+            _presentVolume(sysStatus.volumeLevel, sysStatus.volumeMuted)
+            return
+        }
+        if (volumeProc.running) {
+            _pendingVolume = true
+            return
+        }
         volumeProc.running = true
     }
 
+    function showBrightnessValue(rawText) {
+        const raw = (rawText || "").trim()
+        const match = raw.match(/(\d+)%/)
+        if (match) {
+            const pct = Math.max(0, Math.min(100, parseInt(match[1], 10)))
+            osd.show("Brightness", pct + "%", pct / 100.0, false)
+        } else {
+            showBrightness()
+        }
+    }
+
     function showBrightness() {
-        if (brightnessProc.running) brightnessProc.running = false
+        if (brightnessProc.running) {
+            _pendingBrightness = true
+            return
+        }
         brightnessProc.running = true
     }
 
@@ -44,11 +91,16 @@ PanelWindow {
                 const match = raw.match(/([0-9]+(?:\.[0-9]+)?)/)
                 if (match) {
                     const ratio = Math.max(0, Math.min(1, parseFloat(match[1])))
-                    const pct = Math.round(ratio * 100)
-                    osd.show("Volume", isMuted ? "Muted" : (pct + "%"), isMuted ? 0 : ratio, isMuted)
+                    osd._presentVolume(Math.round(ratio * 100), isMuted)
                 } else {
                     osd.show("Volume", isMuted ? "Muted" : "Updated", -1, isMuted)
                 }
+            }
+        }
+        onExited: function(code, status) {
+            if (osd._pendingVolume) {
+                osd._pendingVolume = false
+                volumeProc.running = true
             }
         }
     }
@@ -68,19 +120,28 @@ PanelWindow {
                 }
             }
         }
+        onExited: function(code, status) {
+            if (osd._pendingBrightness) {
+                osd._pendingBrightness = false
+                brightnessProc.running = true
+            }
+        }
     }
 
     visible: active || container.opacity > 0.01
+    exclusionMode: ExclusionMode.Ignore
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
     anchors {
         top: anchorTop
         bottom: !anchorTop
     }
     margins {
         top: anchorTop ? ((Config.barPosition !== "bottom" ? Config.barHeight : 0) + 16) : 0
-        bottom: !anchorTop ? ((Config.barPosition === "bottom" ? Config.barHeight : 0) + 32) : 0
+        bottom: !anchorTop ? ((Config.barPosition === "bottom" ? Config.barHeight : 0) + 36) : 0
     }
-    implicitWidth: Math.max(220, osdCol.implicitWidth + 24)
-    implicitHeight: osdCol.implicitHeight + 16
+    implicitWidth: 240
+    implicitHeight: 52
     color: "transparent"
 
     Timer {
@@ -99,7 +160,7 @@ PanelWindow {
         border.width: Theme.borderWidth
         opacity: osd.active ? 1.0 : 0.0
 
-        Behavior on opacity { NumberAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+        Behavior on opacity { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
         ColumnLayout {
             id: osdCol
@@ -147,7 +208,7 @@ PanelWindow {
                     radius: 2
                     color: osd.muted ? Theme.fgMuted : Theme.fg
 
-                    Behavior on width { NumberAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+                    Behavior on width { NumberAnimation { duration: 80; easing.type: Easing.OutCubic } }
                 }
             }
         }

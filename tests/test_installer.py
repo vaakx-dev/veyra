@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -52,6 +54,7 @@ from installer.veyra_install import (
     execute_install_plan,
     load_app_catalog,
     load_base_packages,
+    persist_live_nm_connections,
     set_chroot_passwords,
     set_pacman_parallel_downloads,
     strip_fstab_subvolid,
@@ -977,6 +980,7 @@ class TestInstallerEndToEnd(unittest.TestCase):
         self.assertIn("/mnt/boot/limine/limine.conf", plan["files_to_write"])
         self.assertIn("/mnt/etc/greetd/config.toml", plan["files_to_write"])
         self.assertIn("/mnt/etc/greetd/niri.kdl", plan["files_to_write"])
+        self.assertIn("/mnt/etc/pam.d/greetd", plan["files_to_write"])
         self.assertIn("/mnt/etc/systemd/system/greetd.service.d/quiet.conf", plan["files_to_write"])
         self.assertIn(
             "niri -c /etc/greetd/niri.kdl -- quickshell -p /opt/veyra/shell/Greeter.qml",
@@ -984,6 +988,13 @@ class TestInstallerEndToEnd(unittest.TestCase):
         )
         self.assertIn("skip-at-startup", plan["files_to_write"]["/mnt/etc/greetd/niri.kdl"])
         self.assertIn("#09090b", plan["files_to_write"]["/mnt/etc/greetd/niri.kdl"])
+        greetd_pam = plan["files_to_write"]["/mnt/etc/pam.d/greetd"]
+        self.assertIn("auth       include      system-local-login", greetd_pam)
+        self.assertIn("auth       optional     pam_gnome_keyring.so", greetd_pam)
+        self.assertIn("account    include      system-local-login", greetd_pam)
+        self.assertIn("password   include      system-local-login", greetd_pam)
+        self.assertIn("session    include      system-local-login", greetd_pam)
+        self.assertIn("session    optional     pam_gnome_keyring.so auto_start", greetd_pam)
         quiet_dropin = plan["files_to_write"]["/mnt/etc/systemd/system/greetd.service.d/quiet.conf"]
         self.assertIn("Conflicts=getty@tty1.service", quiet_dropin)
         self.assertIn("StandardOutput=null", quiet_dropin)
@@ -1411,6 +1422,95 @@ class TestInstallerEndToEnd(unittest.TestCase):
         self.assertEqual(cfg["hostname"], "veyra-tui")
         self.assertEqual(cfg["username"], "alex")
         self.assertEqual(cfg["apps"], ["helix"])
+
+    def test_persist_live_nm_connections_copies_with_0600(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            src_dir = root / "live-nm"
+            src_dir.mkdir(parents=True)
+            wifi_file = src_dir / "HomeWifi.nmconnection"
+            wifi_content = "[connection]\nid=HomeWifi\ntype=wifi\n[wifi-security]\npsk=secret123\n"
+            wifi_file.write_text(wifi_content, encoding="utf-8")
+            office_file = src_dir / "Office.nmconnection"
+            office_content = "[connection]\nid=Office\ntype=wifi\n"
+            office_file.write_text(office_content, encoding="utf-8")
+            (src_dir / "nested").mkdir()
+
+            mount_root = root / "mnt"
+            mount_root.mkdir()
+            events: list[dict[str, object]] = []
+
+            with mock.patch("installer.chroot.os.chmod", wraps=os.chmod) as chmod_mock:
+                copied = persist_live_nm_connections(
+                    str(mount_root),
+                    source_dir=src_dir,
+                    progress_cb=events.append,
+                )
+
+            self.assertEqual(copied, ["HomeWifi.nmconnection", "Office.nmconnection"])
+            dst_dir = mount_root / "etc" / "NetworkManager" / "system-connections"
+            dst_wifi = dst_dir / "HomeWifi.nmconnection"
+            dst_office = dst_dir / "Office.nmconnection"
+            self.assertTrue(dst_wifi.is_file())
+            self.assertTrue(dst_office.is_file())
+            self.assertFalse((dst_dir / "nested").exists())
+            self.assertEqual(dst_wifi.read_text(encoding="utf-8"), wifi_content)
+            self.assertEqual(dst_office.read_text(encoding="utf-8"), office_content)
+            chmod_calls = [(call.args[0], call.args[1]) for call in chmod_mock.call_args_list]
+            self.assertIn((dst_wifi, 0o600), chmod_calls)
+            self.assertIn((dst_office, 0o600), chmod_calls)
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(dst_wifi.stat().st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE(dst_office.stat().st_mode), 0o600)
+            self.assertTrue(
+                any(
+                    e.get("type") == "log" and "Persisted 2 NetworkManager connection(s)" in str(e.get("line", ""))
+                    for e in events
+                )
+            )
+
+    def test_persist_live_nm_connections_handles_missing_and_empty_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            mount_root = root / "mnt"
+            mount_root.mkdir()
+
+            missing = persist_live_nm_connections(str(mount_root), source_dir=root / "does-not-exist")
+            self.assertEqual(missing, [])
+            self.assertFalse((mount_root / "etc" / "NetworkManager" / "system-connections").exists())
+
+            empty_src = root / "empty-nm"
+            empty_src.mkdir()
+            empty = persist_live_nm_connections(str(mount_root), source_dir=empty_src)
+            self.assertEqual(empty, [])
+            self.assertFalse((mount_root / "etc" / "NetworkManager" / "system-connections").exists())
+
+    def test_dry_run_does_not_persist_nm_connections(self) -> None:
+        hw = detect_hardware(
+            cpuinfo_text="vendor_id : GenuineIntel\n",
+            lspci_text="00:02.0 VGA compatible controller: Intel UHD\n",
+            power_supply_entries=[],
+            backlight_entries=[],
+            is_uefi=True,
+        )
+        plan = build_install_plan(
+            config={
+                "mode": "full-disk",
+                "target_disk": "/dev/nvme0n1",
+                "hostname": "veyra-dry",
+                "username": "alex",
+                "timezone": "UTC",
+                "locale": "en_US.UTF-8",
+                "keymap": "us",
+                "apps": [],
+            },
+            repo_root=REPO_ROOT,
+            hardware=hw,
+            dry_run=True,
+        )
+        with mock.patch("installer.veyra_install.persist_live_nm_connections") as persist_mock:
+            execute_install_plan(plan, dry_run=True)
+        persist_mock.assert_not_called()
 
 
 if __name__ == "__main__":
