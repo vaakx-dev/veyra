@@ -1,10 +1,12 @@
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from cli import desktop, preferences, session
+from cli import desktop, paths, preferences, session
 
 
 class PreferencesTests(unittest.TestCase):
@@ -120,3 +122,93 @@ class PreferencesTests(unittest.TestCase):
             self.assertIn("750", commands[1])
             self.assertIn("900", commands[2])
             self.assertIn("100", commands[3])
+
+    def test_network_preserves_empty_and_trailing_fields(self):
+        profile = {"uuid": "u-1", "device": "en0", "kind": "802-3-ethernet", "name": "Wired"}
+        raw_output = "\nunknown\n\nno\nauto\n\n\n"
+        completed = subprocess.CompletedProcess([], 0, stdout=raw_output)
+        with (
+            patch.object(preferences, "profiles", return_value=[profile]),
+            patch("cli.process.subprocess.run", return_value=completed),
+        ):
+            details = preferences.network("u-1")
+        self.assertEqual(
+            details,
+            {
+                "uuid": "u-1",
+                "auto": "",
+                "metered": "unknown",
+                "dns": "",
+                "ignoreDns": "no",
+                "method": "auto",
+                "address": "",
+                "gateway": "",
+            },
+        )
+
+    def test_desktop_rejects_bool_for_workspaces(self):
+        self.assertEqual(desktop.layout({"desktop": {"workspaces": True}}).count("workspace "), 4)
+        self.assertEqual(desktop.layout({"desktop": {"workspaces": False}}).count("workspace "), 4)
+
+    @patch.object(preferences, "profiles", return_value=[dict(uuid="a", device="en0", kind="802-3-ethernet")])
+    def test_validation_returns_clean_error_messages(self, _):
+        with self.assertRaisesRegex(ValueError, "comma-separated IPv4 DNS"):
+            preferences.change_network("a", "dns", "not-an-ip")
+        with self.assertRaisesRegex(ValueError, "valid IPv4 address with prefix"):
+            preferences.change_network("a", "ip", "bad/24")
+        with self.assertRaisesRegex(ValueError, "valid IPv4 gateway"):
+            preferences.change_network("a", "ip", "192.168.1.2/24,bad")
+        with self.assertRaisesRegex(ValueError, "Enter a valid port"):
+            preferences.system_change("proxyPort", "not-a-port")
+
+    def test_supervise_uses_resolved_config_defaults(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            defaults_dir = root / "defaults"
+            user_dir = root / "user"
+            defaults_dir.mkdir()
+            user_dir.mkdir()
+            (defaults_dir / "config.json").write_text(
+                json.dumps({"power": {"lock": 10}, "clipboard": {"limit": 250}})
+            )
+            with (
+                patch.object(paths, "DEFAULT_CONFIG_DIR", defaults_dir),
+                patch.dict(
+                    os.environ,
+                    {
+                        "XDG_RUNTIME_DIR": d,
+                        "XDG_STATE_HOME": d,
+                        "WAYLAND_DISPLAY": "fake",
+                        "NIRI_SOCKET": "",
+                        "VEYRA_CONFIG_DIR": str(user_dir),
+                    },
+                ),
+                patch.object(Path, "is_socket", side_effect=[True, False]),
+                patch.object(session.shutil, "which", return_value=True),
+                patch.object(session.subprocess, "Popen") as start,
+                patch.object(session.time, "sleep"),
+            ):
+                session.supervise()
+            commands = [call.args[0] for call in start.call_args_list]
+            self.assertIn("600", commands[0])
+            self.assertIn("250", commands[1])
+
+    @patch.object(session, "notify")
+    @patch.object(session, "snapshot", side_effect=[OSError("busy"), None])
+    def test_housekeeping_retries_failed_job_instead_of_stamping_period(self, snapshot, _):
+        state = {}
+        settings = {"maintenance": {"home": "Daily"}}
+        session.housekeeping(settings, state, 1000000)
+        self.assertNotIn("home", state)
+        self.assertTrue(state.get("home snapshotError"))
+        session.housekeeping(settings, state, 1000030)
+        self.assertEqual(snapshot.call_count, 2)
+        self.assertEqual(state.get("home"), 1000030)
+        self.assertNotIn("home snapshotError", state)
+
+    def test_lid_monitor_exits_cleanly_when_no_lid_device_exists(self):
+        with (
+            patch.dict(os.environ, {"WAYLAND_DISPLAY": "fake", "VEYRA_SPACE": ""}),
+            patch.object(Path, "glob", return_value=iter(())),
+        ):
+            self.assertEqual(session.cmd_session(["lid", "Lock"]), 0)
