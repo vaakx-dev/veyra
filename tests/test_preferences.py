@@ -74,12 +74,13 @@ class PreferencesTests(unittest.TestCase):
         rows = [dict(number=i, description=session.AUTO) for i in range(2, 8)]
         rows.append(dict(number=1, description="manual"))
         run.return_value = json.dumps({"home": rows})
-        session.snapshot("home", 5)
+        session.prune_snapshots("home", 5)
         self.assertEqual([c.args[-1] for c in run.call_args_list if "delete" in c.args], ["2"])
 
     @patch.object(session, "snapshot")
     @patch.object(session, "run")
     def test_maintenance_defaults_and_schedule(self, run, snapshot):
+        run.return_value = '{"home": []}'
         state = {}
         session.housekeeping({}, state, 1000000)
         run.assert_not_called()
@@ -87,7 +88,7 @@ class PreferencesTests(unittest.TestCase):
         settings = {"maintenance": {"home": "Daily"}}
         for now in (1000000, 1000030):
             session.housekeeping(settings, state, now)
-        snapshot.assert_called_once_with("home", 10)
+        snapshot.assert_called_once_with("home")
 
     def test_session_reconfigures_and_stops_watchers(self):
         import os
@@ -193,9 +194,10 @@ class PreferencesTests(unittest.TestCase):
             self.assertIn("600", commands[0])
             self.assertIn("250", commands[1])
 
+    @patch.object(session, "prune_snapshots")
     @patch.object(session, "notify")
     @patch.object(session, "snapshot", side_effect=[OSError("busy"), None])
-    def test_housekeeping_retries_failed_job_instead_of_stamping_period(self, snapshot, _):
+    def test_housekeeping_retries_failed_job_instead_of_stamping_period(self, snapshot, _, prune):
         state = {}
         settings = {"maintenance": {"home": "Daily"}}
         session.housekeeping(settings, state, 1000000)
@@ -203,6 +205,7 @@ class PreferencesTests(unittest.TestCase):
         self.assertTrue(state.get("home snapshotError"))
         session.housekeeping(settings, state, 1000030)
         self.assertEqual(snapshot.call_count, 2)
+        prune.assert_called_once_with("home", 10)
         self.assertEqual(state.get("home"), 1000030)
         self.assertNotIn("home snapshotError", state)
 
@@ -212,3 +215,31 @@ class PreferencesTests(unittest.TestCase):
             patch.object(Path, "glob", return_value=iter(())),
         ):
             self.assertEqual(session.cmd_session(["lid", "Lock"]), 0)
+
+    @patch.object(session, "notify")
+    @patch.object(session, "run")
+    def test_cleanup_failure_retries_only_pruning(self, run, notify):
+        run.side_effect = ["", OSError("list failed"), OSError("still busy"), '{"home": []}']
+        settings = {"maintenance": {"home": "Daily"}}
+        state = {}
+        for elapsed in (0, 30, 60, 300, 600, 630):
+            session.housekeeping(settings, state, 1000000 + elapsed)
+        self.assertEqual(state, {"home": 1000000})
+        self.assertEqual(sum("create" in call.args for call in run.call_args_list), 1)
+        self.assertEqual(sum("list" in call.args for call in run.call_args_list), 3)
+        notify.assert_called_once()
+
+    def test_lid_never_suspends_after_lock_error(self):
+        for error in (OSError(), subprocess.TimeoutExpired("qs", 6), subprocess.CalledProcessError(1, "qs")):
+            with self.subTest(error=error), patch.object(session, "run", side_effect=error) as run:
+                session.handle_lid_close("Suspend")
+                run.assert_called_once_with("qs", "-c", "veyra", "ipc", "call", "lock", "lock")
+
+    @patch.object(session.time, "sleep")
+    def test_lid_waits_for_compositor_confirmation(self, sleep):
+        with patch.object(session, "run", return_value="unsecured") as run:
+            session.handle_lid_close("Suspend")
+            self.assertFalse(any("suspend" in call.args for call in run.call_args_list))
+        with patch.object(session, "run", side_effect=["", "unsecured", "secure", ""]) as run:
+            session.handle_lid_close("Suspend")
+            self.assertEqual([call.args[-1] for call in run.call_args_list], ["lock", "status", "status", "suspend"])

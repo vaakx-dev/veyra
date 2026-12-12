@@ -74,8 +74,11 @@ def startup(settings: dict, state: dict) -> None:
             subprocess.Popen(["gio", "launch", str(path)])
 
 
-def snapshot(config: str, keep: int) -> None:
+def snapshot(config: str) -> None:
     run("snapper", "-c", config, "create", "--description", AUTO, timeout=90)
+
+
+def prune_snapshots(config: str, keep: int) -> None:
     if keep not in (5, 10, 20, 50):
         return
     listing = json.loads(run("snapper", "--jsonout", "-c", config, "list", "--columns", "number,description"))
@@ -95,14 +98,15 @@ def housekeeping(settings: dict, state: dict, now: float) -> None:
         interval = PERIODS.get(period)
         return bool(interval and now - state.get(key, 0) >= interval)
 
-    def attempt(task, action):
+    def attempt(task, action, *args):
         try:
-            action()
+            action(*args)
             state.pop(task + "Error", None)
             return True
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            if not state.get(task + "Error"):
+                notify("Couldn’t complete " + task)
             state[task + "Error"] = True
-            notify("Couldn’t complete " + task)
             return False
 
     def check():
@@ -117,10 +121,21 @@ def housekeeping(settings: dict, state: dict, now: float) -> None:
     if due("check", prefs.get("updates")) and attempt("update check", check):
         state["check"] = now
     for config in ("root", "home"):
-        if due(config, prefs.get(config)) and attempt(
-            config + " snapshot", lambda config=config: snapshot(config, prefs.get("keep", 10))
-        ):
+        period = prefs.get(config)
+        retry = config + "PruneRetry"
+        if period not in PERIODS:
+            state.pop(retry, None)
+            continue
+        if due(config, period):
+            if not attempt(config + " snapshot", snapshot, config):
+                continue
             state[config] = now
+        elif retry not in state or now < state[retry]:
+            continue
+        if attempt(config + " cleanup", prune_snapshots, config, prefs.get("keep", 10)):
+            state.pop(retry, None)
+        else:
+            state[retry] = now + 300
     days = prefs.get("trash", 0)
     if (
         days in (30, 90)
@@ -244,6 +259,20 @@ def supervise() -> None:
             read("cliphist", "wipe")
 
 
+def handle_lid_close(action: str) -> None:
+    try:
+        run("qs", "-c", "veyra", "ipc", "call", "lock", "lock")
+        if action != "Suspend":
+            return
+        for _ in range(20):
+            if run("qs", "-c", "veyra", "ipc", "call", "lock", "status", timeout=1) == "secure":
+                run("systemctl", "suspend", timeout=120)
+                return
+            time.sleep(0.1)
+    except (OSError, subprocess.SubprocessError):
+        return
+
+
 def cmd_session(args: list[str]) -> int:
     if os.getenv("VEYRA_SPACE") or not os.getenv("WAYLAND_DISPLAY"):
         return 0
@@ -259,23 +288,7 @@ def cmd_session(args: list[str]) -> int:
             except OSError:
                 return 0
             if was_open and not opened and args[1] != "Ignore":
-                with contextlib.suppress(OSError, subprocess.SubprocessError):
-                    subprocess.run(
-                        ["qs", "-c", "veyra", "ipc", "call", "lock", "lock"],
-                        capture_output=True,
-                        text=True,
-                        timeout=6,
-                        check=False,
-                    )
-                if args[1] == "Suspend":
-                    with contextlib.suppress(OSError, subprocess.SubprocessError):
-                        subprocess.run(
-                            ["systemctl", "suspend"],
-                            capture_output=True,
-                            text=True,
-                            timeout=120,
-                            check=False,
-                        )
+                handle_lid_close(args[1])
             was_open = opened
             time.sleep(0.5)
         return 0
