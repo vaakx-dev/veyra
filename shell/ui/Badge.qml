@@ -20,8 +20,6 @@ Rectangle {
     Layout.preferredHeight: badgeHeight
     radius: Theme.radiusInner
     color: fillColor
-    border.color: Theme.border
-    border.width: Theme.borderWidth
 
     RowLayout {
         id: contentRow

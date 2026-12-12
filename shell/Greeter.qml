@@ -70,7 +70,7 @@ ShellRoot {
 
             ColumnLayout {
                 anchors.centerIn: parent
-                width: 340
+                width: Math.min(340, parent.width - 32)
                 spacing: 20
 
                 ColumnLayout {
@@ -82,8 +82,8 @@ ShellRoot {
                         Layout.alignment: Qt.AlignHCenter
                         text: greeterWindow.currentTime
                         color: Theme.fg
-                        font.family: Theme.fontMono
-                        font.pixelSize: 44
+                        font.family: Theme.fontSans
+                        font.pixelSize: 52
                         font.weight: Font.Medium
                     }
 
@@ -101,7 +101,7 @@ ShellRoot {
                     implicitHeight: formCol.implicitHeight + 40
                     radius: Theme.radius
                     color: Theme.surface
-                    border.color: Theme.border
+                    border.color: Theme.hairline
                     border.width: Theme.borderWidth
 
                     ColumnLayout {
@@ -130,36 +130,38 @@ ShellRoot {
                                 model: auth.users
 
                                 Rectangle {
-                                    id: userPill
+                                    id: userChoice
                                     required property var modelData
                                     readonly property bool selected: auth.selectedUser === modelData.username
-                                    implicitWidth: pillLabel.implicitWidth + 20
+                                    implicitWidth: userLabel.implicitWidth + 20
                                     height: 28
                                     radius: Theme.radiusControl
                                     color: selected
-                                        ? Theme.surfaceAlt
-                                        : (pillArea.containsMouse ? Theme.surfaceHover : "transparent")
-                                    border.color: selected ? Theme.borderFocus : Theme.border
+                                        ? Theme.selection
+                                        : (userArea.containsMouse ? Theme.highlight : "transparent")
+                                    border.color: activeFocus ? Theme.fgMuted : "transparent"
+                                    activeFocusOnTab: true
+                                    Keys.onSpacePressed: auth.selectUser(userChoice.modelData.username)
                                     border.width: Theme.borderWidth
 
                                     Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
                                     Text {
-                                        id: pillLabel
+                                        id: userLabel
                                         anchors.centerIn: parent
-                                        text: userPill.modelData.username
-                                        color: userPill.selected ? Theme.fg : Theme.fgMuted
+                                        text: userChoice.modelData.username
+                                        color: userChoice.selected ? Theme.fg : Theme.fgMuted
                                         font.family: Theme.fontSans
                                         font.pixelSize: Theme.sizeSm
-                                        font.weight: userPill.selected ? Font.Medium : Font.Normal
+                                        font.weight: userChoice.selected ? Font.Medium : Font.Normal
                                     }
 
                                     MouseArea {
-                                        id: pillArea
+                                        id: userArea
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: auth.selectUser(userPill.modelData.username)
+                                        onClicked: auth.selectUser(userChoice.modelData.username)
                                     }
                                 }
                             }
@@ -172,8 +174,6 @@ ShellRoot {
                             placeholder: "Username"
                             value: ""
                             fieldHeight: 36
-                            fillColor: Theme.surfaceAlt
-                            idleBorderColor: "transparent"
                             inputEnabled: !auth.authenticating
                             tabTarget: passField.inputItem
                             onEdited: auth.clearError()
@@ -186,8 +186,6 @@ ShellRoot {
                             placeholder: "Password"
                             echoMode: auth.echoResponse ? TextInput.Normal : TextInput.Password
                             fieldHeight: 36
-                            fillColor: Theme.surfaceAlt
-                            idleBorderColor: "transparent"
                             hasError: auth.statusError
                             inputEnabled: !auth.authenticating || auth.awaitingResponse
                             tabTarget: signInButton
@@ -203,7 +201,7 @@ ShellRoot {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 34
                             variant: "primary"
-                            text: auth.authenticating && !auth.awaitingResponse ? "..." : "Sign in"
+                            text: auth.authenticating && !auth.awaitingResponse ? "Signing in…" : "Sign in"
                             enabled: !(auth.authenticating && !auth.awaitingResponse)
                             KeyNavigation.tab: rescueToggle
                             KeyNavigation.backtab: passField.inputItem
@@ -252,20 +250,12 @@ ShellRoot {
                     anchors.centerIn: parent
                     spacing: 6
 
-                    Rectangle {
-                        width: 5
-                        height: 5
-                        radius: 1
-                        color: auth.rescueMode ? Theme.fg : Theme.fgMuted
-                        opacity: auth.rescueMode ? 1.0 : 0.5
-                    }
-
                     Text {
-                        text: auth.rescueMode ? "ghostty" : "niri"
+                        text: auth.rescueMode ? "Recovery session" : "Niri session"
                         color: auth.rescueMode
                             ? Theme.fg
                             : (rescueArea.containsMouse ? Theme.fg : Theme.fgMuted)
-                        font.family: Theme.fontMono
+                        font.family: Theme.fontSans
                         font.pixelSize: Theme.sizeXs
                     }
                 }

@@ -19,79 +19,71 @@ Item {
 
     ColumnLayout {
         anchors.centerIn: parent
-        width: Math.min(540, parent.width)
-        spacing: 20
+        width: Math.min(460, parent.width)
+        spacing: 12
 
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
+        RowLayout {
+            spacing: 12
+            Image {
+                source: Theme.mode === "light" ? "../brand/split.svg" : "../brand/split-light.svg"
+                sourceSize: Qt.size(32, 32)
+            }
             Text {
-                text: "Veyra"
+                text: "Welcome to Veyra"
                 color: Theme.fg
                 font.family: Theme.fontSans
-                font.pixelSize: 28
-                font.weight: Font.Medium
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: "Minimal Arch Linux workstation with Niri, Btrfs snapshots, and Limine."
-                color: Theme.fgMuted
-                font.family: Theme.fontSans
-                font.pixelSize: Theme.fontSize
-                wrapMode: Text.WordWrap
+                font.pixelSize: 26
+                font.weight: Font.DemiBold
             }
         }
-
-        Flow {
+        Text {
+            text: "Check your hardware, then set up your workstation."
+            color: Theme.fgMuted
+            font.family: Theme.fontSans
+            font.pixelSize: Theme.fontSize
+            wrapMode: Text.Wrap
             Layout.fillWidth: true
-            spacing: 8
-
-            Repeater {
-                model: [
-                    { key: "CPU", val: root.cpuSummary },
-                    { key: "GPU", val: root.gpuSummary },
-                    { key: "BOOT", val: root.firmwareSummary },
-                    { key: "TYPE", val: root.formFactorSummary }
-                ]
-
-                delegate: Ui.Badge {
-                    required property var modelData
-                    label: modelData.key
-                    text: modelData.val
-                    mono: false
-                    badgeHeight: 28
-                    horizontalPad: 18
-                    textColor: Theme.fg
+            Layout.bottomMargin: 6
+        }
+        Repeater {
+            model: [
+                ["Processor", root.cpuSummary], ["Graphics", root.gpuSummary],
+                ["Firmware", root.firmwareSummary], ["Device", root.formFactorSummary]
+            ]
+            delegate: RowLayout {
+                required property var modelData
+                Layout.fillWidth: true
+                Text {
+                    text: modelData[0]
+                    color: Theme.fgMuted
+                    font.family: Theme.fontSans
+                    font.pixelSize: Theme.sizeSm
+                    Layout.preferredWidth: 100
+                }
+                Text {
+                    text: modelData[1]
+                    color: Theme.fg
+                    font.family: Theme.fontSans
+                    font.pixelSize: Theme.sizeSm
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
                 }
             }
         }
-
         Text {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 16
-            opacity: root.probeError.length > 0 ? 1.0 : 0.0
+            visible: text.length > 0
             text: root.probeError
-            color: Theme.fgMuted
+            color: Theme.warning
             font.family: Theme.fontSans
-            font.pixelSize: Theme.sizeXs
-            elide: Text.ElideRight
+            font.pixelSize: Theme.sizeSm
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
         }
-
-        Item {
-            Layout.preferredHeight: 4
-            implicitHeight: 4
-        }
-
         Ui.Button {
+            Layout.topMargin: 8
             variant: "primary"
             text: "Begin setup"
             tabFocus: root.visible
-            implicitWidth: 160
-            implicitHeight: 36
-            Layout.preferredWidth: 160
-            Layout.preferredHeight: 36
             onClicked: root.beginClicked()
         }
     }

@@ -237,6 +237,7 @@ def build_install_plan(
             ["cp", "-a", f"{repo_root}/.", f"{mount_root}/opt/veyra/"],
             ["ln", "-sfn", "/opt/veyra/cli/veyra", f"{mount_root}/usr/local/bin/veyra"],
             ["arch-chroot", mount_root, "su", "-", username, "-c", "veyra apply"],
+            ["arch-chroot", mount_root, "su", "-", username, "-c", "touch ~/.config/veyra/welcome-pending"],
         ]
     )
 

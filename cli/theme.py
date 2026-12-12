@@ -22,7 +22,6 @@ from cli.paths import (
     xdg_config_home,
 )
 
-from cli.theme_presets import THEME_PRESETS
 
 GENERATED_THEME_FILES: tuple[str, ...] = ("ghostty-theme", "niri-theme.kdl", "fish-theme.fish")
 
@@ -83,7 +82,7 @@ def render_niri_theme(theme: dict[str, Any]) -> str:
     metrics = theme["metrics"]
     gap = metrics["gap"]
     border_width = metrics["borderWidth"]
-    radius = metrics["radiusMd"]
+    radius = metrics["radius"]
     active = colors["borderFocus"]
     inactive = colors["border"]
 
@@ -189,6 +188,9 @@ def cmd_theme(args: list[str]) -> int:
         print(f"default: {DEFAULT_CONFIG_DIR / 'theme.json'}")
         print(f"user:    {user_config_dir() / 'theme.json'}")
         return 0
+
+    if action in ("preset", "presets"):
+        from cli.theme_presets import THEME_PRESETS
 
     if action == "presets":
         for preset_id, preset in THEME_PRESETS.items():

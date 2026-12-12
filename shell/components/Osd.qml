@@ -1,11 +1,8 @@
 import QtQuick
-import QtQuick.Layouts
-import Quickshell
 import Quickshell.Io
-import Quickshell.Wayland
 import "../config"
 
-PanelWindow {
+Item {
     id: osd
 
     property var sysStatus: null
@@ -17,7 +14,6 @@ PanelWindow {
     property bool _pendingVolume: false
     property bool _pendingBrightness: false
 
-    readonly property bool anchorTop: Config.osdPosition === "top"
 
     function show(nextLabel, nextDetail, nextProgress, nextMuted) {
         label = nextLabel || ""
@@ -128,22 +124,6 @@ PanelWindow {
         }
     }
 
-    visible: active || container.opacity > 0.01
-    exclusionMode: ExclusionMode.Ignore
-    WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-    anchors {
-        top: anchorTop
-        bottom: !anchorTop
-    }
-    margins {
-        top: anchorTop ? ((Config.barPosition !== "bottom" ? Config.barHeight : 0) + 16) : 0
-        bottom: !anchorTop ? ((Config.barPosition === "bottom" ? Config.barHeight : 0) + 36) : 0
-    }
-    implicitWidth: 240
-    implicitHeight: 52
-    color: "transparent"
-
     Timer {
         id: hideTimer
         interval: Config.osdTimeoutMs
@@ -151,66 +131,4 @@ PanelWindow {
         onTriggered: osd.active = false
     }
 
-    Rectangle {
-        id: container
-        anchors.fill: parent
-        radius: Theme.radius
-        color: Theme.surface
-        border.color: Theme.border
-        border.width: Theme.borderWidth
-        opacity: osd.active ? 1.0 : 0.0
-
-        Behavior on opacity { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
-
-        ColumnLayout {
-            id: osdCol
-            anchors.fill: parent
-            anchors.leftMargin: 12
-            anchors.rightMargin: 12
-            anchors.topMargin: 8
-            anchors.bottomMargin: 8
-            spacing: 6
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.gap
-
-                Text {
-                    text: osd.label
-                    color: Theme.fg
-                    font.family: Theme.fontSans
-                    font.pixelSize: Theme.sizeSm
-                    font.weight: Font.Medium
-                }
-
-                Item { Layout.fillWidth: true }
-
-                Text {
-                    text: osd.detail
-                    color: Theme.fgMuted
-                    font.family: Theme.fontMono
-                    font.pixelSize: Theme.sizeXs
-                }
-            }
-
-            Rectangle {
-                visible: osd.progress >= 0
-                Layout.fillWidth: true
-                height: 3
-                radius: 2
-                color: Theme.surfaceAlt
-
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    width: Math.max(0, Math.min(parent.width, parent.width * Math.max(0, osd.progress)))
-                    radius: 2
-                    color: osd.muted ? Theme.fgMuted : Theme.fg
-
-                    Behavior on width { NumberAnimation { duration: 80; easing.type: Easing.OutCubic } }
-                }
-            }
-        }
-    }
 }

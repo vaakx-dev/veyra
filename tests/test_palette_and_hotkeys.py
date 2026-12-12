@@ -50,7 +50,6 @@ class TestNiriHotkeys(unittest.TestCase):
     def test_omarchy_core_and_overlay_binds(self) -> None:
         for removed_key in (
             "Mod+Q",
-            "Mod+V",
             "Mod+Shift+F",
             "Mod+H",
             "Mod+J",
@@ -106,13 +105,18 @@ class TestNiriHotkeys(unittest.TestCase):
             'spawn "qs" "-c" "veyra" "ipc" "call" "lock" "lock";',
         )
 
+    def test_default_workspace_order(self) -> None:
+        config = NIRI_CONFIG_PATH.read_text(encoding="utf-8")
+        desks = re.findall(r'^workspace "([^"]+)"', config, re.MULTILINE)
+        self.assertEqual(desks, ["Desk 1", "Desk 2", "Desk 3", "Desk 4"])
+
     def test_window_column_navigation_and_workspaces(self) -> None:
         expected = {
             "Mod+T": "toggle-window-floating;",
             "Mod+F": "fullscreen-window;",
             "Mod+Alt+F": "maximize-column;",
             "Mod+R": "switch-preset-column-width;",
-            "Mod+C": "center-column;",
+            "Mod+Shift+C": "center-column;",
             "Mod+BracketLeft": "consume-or-expel-window-left;",
             "Mod+BracketRight": "consume-or-expel-window-right;",
             "Mod+Minus": 'set-column-width "-10%";',
@@ -154,15 +158,27 @@ class TestNiriHotkeys(unittest.TestCase):
 
 
 class TestCommandPaletteAndOverlays(unittest.TestCase):
+    def test_shared_search_panel(self) -> None:
+        source = (PALETTE_QML_PATH.parent / "SearchPanel.qml").read_text(encoding="utf-8")
+        self.assertIn("Ui.Badge", source)
+        self.assertIn("Qt.Key_N", source)
+        self.assertIn("Qt.Key_P", source)
+
+    def test_palette_command_icons_exist(self) -> None:
+        source = PALETTE_QML_PATH.read_text(encoding="utf-8")
+        commands = source.split("readonly property var commands: [", 1)[1].split("\n    ]", 1)[0]
+        icons = re.findall(r'\bglyph: "([^"]+)"', commands)
+        self.assertEqual(len(icons), len(re.findall(r'\blabel: "', commands)))
+        for name in icons:
+            self.assertTrue((REPO_ROOT / "shell/icons" / f"{name}.svg").is_file(), name)
+
     def test_command_palette_qml_structure(self) -> None:
         self.assertTrue(PALETTE_QML_PATH.is_file())
         source = PALETTE_QML_PATH.read_text(encoding="utf-8")
 
         self.assertIn("WlrLayershell.layer: WlrLayer.Overlay", source)
         self.assertIn("WlrLayershell.keyboardFocus:", source)
-        self.assertIn("Ui.Badge", source)
-        self.assertIn("Qt.Key_N", source)
-        self.assertIn("Qt.Key_P", source)
+        self.assertIn("SearchPanel {", source)
 
         for category in ("Panel", "Window", "Theme", "Layout", "Snapshot", "System"):
             self.assertIn(f'category: "{category}"', source)
@@ -189,9 +205,7 @@ class TestCommandPaletteAndOverlays(unittest.TestCase):
 
         self.assertIn("WlrLayershell.layer: WlrLayer.Overlay", source)
         self.assertIn("WlrLayershell.keyboardFocus:", source)
-        self.assertIn("Ui.Badge", source)
-        self.assertIn("Qt.Key_N", source)
-        self.assertIn("Qt.Key_P", source)
+        self.assertIn("SearchPanel {", source)
 
         for category in (
             "Core",

@@ -1,7 +1,9 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls.Basic as Controls
 import Quickshell
-import Quickshell.Wayland
 import "../config"
 import "../services"
 
@@ -9,14 +11,20 @@ PanelWindow {
     id: bar
 
     required property var sysStatus
-
+    required property bool unread
+    required property var indicator
+    property alias quiet: quickControls.quiet
+    property alias controls: quickControls
+    property string activeSpace: Config.defaultSpace
+    signal toggleNotifications()
+    signal controlError(string message)
     signal toggleLauncher()
     signal toggleSpaces()
     signal toggleSettings()
     signal toggleWifi()
+    signal toggleQuick()
+    signal togglePower()
     signal triggerLock()
-
-    property string activeSpace: Config.defaultSpace
 
     anchors {
         top: Config.barPosition !== "bottom"
@@ -24,316 +32,253 @@ PanelWindow {
         left: true
         right: true
     }
-
     implicitHeight: Config.barHeight
-    margins {
-        top: 0
-        bottom: 0
-        left: 0
-        right: 0
-    }
-    color: "transparent"
+    color: Theme.bg
 
-    NiriState {
-        id: niri
+    NiriState { id: niri }
+
+    component Tool: Controls.Button {
+        id: tool
+        required property string label
+        property string glyph: ""
+        property bool emphasized: false
+        property color ink: Theme.fg
+        implicitHeight: Math.min(bar.height - 4, 26)
+        implicitWidth: 28
+        padding: 0
+        hoverEnabled: true
+        Accessible.name: label
+        onHoveredChanged: {
+            if (hovered) bar.hintOwner = tool
+            else if (bar.hintOwner === tool) bar.hintOwner = null
+        }
+        contentItem: Item {
+            UiIcon {
+                anchors.centerIn: parent
+                name: tool.glyph
+                color: tool.ink
+            }
+        }
+        background: Rectangle {
+            radius: Theme.radiusControl
+            color: tool.down ? Theme.surfaceHover : tool.emphasized ? Theme.selection
+                : tool.hovered ? Theme.highlight : "transparent"
+            border.width: tool.visualFocus ? 1 : 0
+            border.color: Theme.fgMuted
+            Behavior on color { ColorAnimation { duration: Theme.motionMs } }
+        }
+    }
+
+    property var hintOwner: null
+    readonly property real centreWidth: Math.max(0, width - 2 * Math.max(leftGroup.width, rightGroup.width) - 32)
+    // Keep the four desks visible. Reveal Niri's spare workspace when used.
+    readonly property var workspaceList: niri.workspaces.filter(ws =>
+        ws.idx <= 4 || ws.name || ws.is_active || ws.is_focused || ws.active_window_id != null)
+    readonly property int currentWorkspace: {
+        const list = bar.workspaceList
+        const focused = list.findIndex(ws => ws.is_focused)
+        return focused >= 0 ? focused : list.findIndex(ws => ws.is_active)
     }
 
     Rectangle {
-        anchors.fill: parent
-        color: Theme.bg
+        width: parent.width
+        height: 1
+        y: Config.barPosition === "bottom" ? 0 : parent.height - height
+        color: Theme.hairline
+    }
 
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: Config.barPosition === "bottom" ? parent.top : undefined
-            anchors.bottom: Config.barPosition !== "bottom" ? parent.bottom : undefined
-            height: 1
-            color: Theme.hairline
-        }
+    Row {
+        id: leftGroup
+        anchors.left: parent.left
+        anchors.leftMargin: 6
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 3
 
-        RowLayout {
-            anchors.left: parent.left
-            anchors.leftMargin: 8
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.itemGap
-
-            Repeater {
-                model: niri.workspaces
-
-                Rectangle {
-                    required property var modelData
-                    readonly property bool isCurrent: !!modelData.is_focused || !!modelData.is_active
-                    readonly property string wsLabel: String(modelData.idx)
-
-                    width: 20
-                    height: 20
-                    radius: Theme.radiusInner
-                    color: isCurrent
-                        ? Theme.surfaceAlt
-                        : (wsArea.containsMouse ? Theme.surface : "transparent")
-
-                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: wsLabel
-                        color: isCurrent ? Theme.fg : (wsArea.containsMouse ? Theme.fg : Theme.fgMuted)
-                        font.family: Theme.fontMono
-                        font.pixelSize: Theme.sizeXs
-                        font.weight: isCurrent ? Font.Medium : Font.Normal
-                    }
-
-                    MouseArea {
-                        id: wsArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: niri.focusWorkspace(modelData.idx)
-                    }
+        Tool {
+            label: "Applications · Super+Space"
+            onClicked: bar.toggleLauncher()
+            contentItem: Item {
+                Image {
+                    anchors.centerIn: parent
+                    width: 18
+                    height: 18
+                    source: Theme.mode === "light" ? "../brand/split.svg" : "../brand/split-light.svg"
+                    mipmap: true
                 }
             }
         }
-
-        Text {
-            anchors.centerIn: parent
-            text: bar.sysStatus ? bar.sysStatus.clockTime : ""
-            color: Theme.fg
-            font.family: Theme.fontMono
-            font.pixelSize: Theme.sizeSm
-            font.weight: Font.Medium
-        }
-
-        RowLayout {
-            anchors.right: parent.right
-            anchors.rightMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 6
-
+        Item {
+            width: 13
+            height: parent.height
             Rectangle {
-                visible: Config.spacesEnabled
-                implicitWidth: spaceIndicatorRow.implicitWidth + (bar.sysStatus && bar.sysStatus.runningSpaceCount > 0 ? 10 : 8)
-                height: 20
-                radius: Theme.radiusInner
-                color: spaceArea.containsMouse ? Theme.surfaceAlt : (bar.sysStatus && bar.sysStatus.runningSpaceCount > 0 ? Theme.surface : "transparent")
-
-                Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                RowLayout {
-                    id: spaceIndicatorRow
-                    anchors.centerIn: parent
-                    spacing: 4
-
-                    Rectangle {
-                        width: 5
-                        height: 5
-                        radius: 1
-                        color: (bar.sysStatus && bar.sysStatus.runningSpaceCount > 0) ? Theme.fg : Theme.fgMuted
-                        opacity: (bar.sysStatus && bar.sysStatus.runningSpaceCount > 0) ? 1.0 : 0.6
+                anchors.centerIn: parent
+                width: 1
+                height: 14
+                color: Theme.borderFocus
+            }
+        }
+        ListView {
+            id: workspaces
+            readonly property int cell: 27
+            width: Math.min(count * cell, Math.max(0, Math.floor((bar.width / 2 - 78) / cell)) * cell)
+            height: Math.min(bar.height - 4, 26)
+            clip: true
+            orientation: ListView.Horizontal
+            boundsBehavior: Flickable.StopAtBounds
+            model: bar.workspaceList
+            currentIndex: bar.currentWorkspace
+            onWidthChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+            delegate: Item {
+                id: ws
+                required property var modelData
+                required property int index
+                width: workspaces.cell
+                height: workspaces.height
+                Tool {
+                    id: workspaceButton
+                    readonly property bool current: ws.index === bar.currentWorkspace
+                    width: parent.width - 3
+                    label: "Workspace " + ws.modelData.idx
+                    onClicked: niri.focusWorkspace(ws.modelData.idx)
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: workspaceButton.current ? Theme.accent : workspaceButton.hovered ? Theme.highlight : "transparent"
                     }
-
-                    Text {
-                        visible: bar.sysStatus && bar.sysStatus.runningSpaceCount > 0
-                        text: bar.sysStatus ? String(bar.sysStatus.runningSpaceCount) : ""
-                        color: Theme.fg
-                        font.family: Theme.fontMono
-                        font.pixelSize: Theme.sizeXs
+                    contentItem: Text {
+                        text: String(ws.modelData.idx)
+                        color: workspaceButton.current ? Theme.onAccent : workspaceButton.hovered ? Theme.fg : Theme.fgMuted
+                        font.family: Theme.fontSans
+                        font.pixelSize: Theme.sizeSm
                         font.weight: Font.Medium
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
                     }
                 }
-
-                MouseArea {
-                    id: spaceArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: bar.toggleSpaces()
-                }
             }
+        }
+    }
 
+    Text {
+        anchors.centerIn: parent
+        visible: !bar.indicator.active
+        text: quickControls.hint || (bar.hintOwner ? bar.hintOwner.label : bar.sysStatus.clockTime)
+        width: bar.centreWidth
+        horizontalAlignment: Text.AlignHCenter
+        elide: Text.ElideRight
+        textFormat: Text.PlainText
+        color: Theme.fg
+        font.family: Theme.fontSans
+        font.pixelSize: Theme.sizeSm
+        font.weight: Font.Medium
+    }
+
+    RowLayout {
+        anchors.centerIn: parent
+        visible: bar.indicator.active
+        width: Math.min(implicitWidth, bar.centreWidth)
+        clip: true
+        spacing: 8
+        UiIcon {
+            visible: name.length > 0
+            name: bar.indicator.label === "Volume" ? (bar.indicator.muted ? "hardware/mute" : "hardware/volume")
+                : bar.indicator.label === "Brightness" ? "system/sun" : ""
+        }
+        Text {
+            visible: bar.indicator.label !== "Volume" && bar.indicator.label !== "Brightness"
+            text: bar.indicator.label
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Theme.fg
+            font.family: Theme.fontSans
+            font.pixelSize: Theme.sizeSm
+        }
+        Rectangle {
+            visible: bar.indicator.progress >= 0 && bar.centreWidth > 134
+            implicitWidth: 92
+            implicitHeight: 4
+            radius: 2
+            color: Theme.surfaceAlt
             Rectangle {
-                visible: bar.sysStatus && bar.sysStatus.volumeLevel >= 0
-                width: 22
-                height: 20
-                radius: Theme.radiusInner
-                color: volArea.containsMouse ? Theme.surfaceAlt : "transparent"
+                width: parent.width * Math.max(0, Math.min(1, bar.indicator.progress))
+                height: parent.height
+                radius: 2
+                color: Theme.accent
+                Behavior on width { NumberAnimation { duration: Theme.motionMs } }
+            }
+        }
+        Text {
+            visible: text.length > 0
+            text: bar.indicator.detail
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Theme.fg
+            font.family: Theme.fontSans
+            font.pixelSize: Theme.sizeSm
+        }
+    }
 
-                Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                Canvas {
-                    id: volumeCanvas
-                    anchors.centerIn: parent
-                    width: 14
-                    height: 14
-                    antialiasing: true
-
-                    property int level: bar.sysStatus ? bar.sysStatus.volumeLevel : -1
-                    property bool muted: bar.sysStatus ? bar.sysStatus.volumeMuted : false
-                    property color fgColor: Theme.fg
-                    property color mutedColor: Theme.fgMuted
-
-                    onLevelChanged: requestPaint()
-                    onMutedChanged: requestPaint()
-                    onFgColorChanged: requestPaint()
-                    onMutedColorChanged: requestPaint()
-
-                    onPaint: {
-                        const ctx = getContext("2d")
-                        ctx.reset()
-                        ctx.clearRect(0, 0, width, height)
-
-                        const strokeColor = muted ? mutedColor : fgColor
-                        ctx.fillStyle = strokeColor
-                        ctx.strokeStyle = strokeColor
-                        ctx.globalAlpha = muted ? 0.55 : 0.92
-                        ctx.lineCap = "round"
-                        ctx.lineJoin = "round"
-
-                        ctx.beginPath()
-                        ctx.moveTo(1.5, 5.2)
-                        ctx.lineTo(4.0, 5.2)
-                        ctx.lineTo(7.2, 2.6)
-                        ctx.lineTo(7.2, 11.4)
-                        ctx.lineTo(4.0, 8.8)
-                        ctx.lineTo(1.5, 8.8)
-                        ctx.closePath()
-                        ctx.fill()
-
-                        if (muted) {
-                            ctx.lineWidth = 1.35
-                            ctx.beginPath()
-                            ctx.moveTo(2.0, 12.0)
-                            ctx.lineTo(12.2, 1.8)
-                            ctx.stroke()
-                        } else {
-                            ctx.lineWidth = 1.3
-                            if (level > 0) {
-                                ctx.beginPath()
-                                ctx.arc(7.4, 7.0, 2.4, -0.72, 0.72, false)
-                                ctx.stroke()
-                            }
-                            if (level >= 55) {
-                                ctx.beginPath()
-                                ctx.arc(7.4, 7.0, 4.6, -0.82, 0.82, false)
-                                ctx.stroke()
-                            }
-                        }
-                    }
-                }
-
-                MouseArea {
-                    id: volArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: if (bar.sysStatus) bar.sysStatus.toggleMute()
+    Row {
+        id: rightGroup
+        HoverHandler {
+            margin: 56
+            onHoveredChanged: {
+                if (hovered) reveal.restart()
+                else {
+                    reveal.stop()
+                    quickControls.expanded = false
                 }
             }
+        }
+        Timer {
+            id: reveal
+            interval: 120
+            onTriggered: quickControls.expanded = true
+        }
+        anchors.right: parent.right
+        anchors.rightMargin: 6
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 3
 
-            Rectangle {
-                width: 22
-                height: 20
-                radius: Theme.radiusInner
-                color: wifiArea.containsMouse ? Theme.surfaceAlt : "transparent"
-
-                Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                Canvas {
-                    id: wifiCanvas
-                    anchors.centerIn: parent
-                    width: 14
-                    height: 14
-                    antialiasing: true
-
-                    property bool online: bar.sysStatus ? bar.sysStatus.networkOnline : false
-                    property color fgColor: Theme.fg
-                    property color mutedColor: Theme.fgMuted
-
-                    onOnlineChanged: requestPaint()
-                    onFgColorChanged: requestPaint()
-                    onMutedColorChanged: requestPaint()
-
-                    onPaint: {
-                        const ctx = getContext("2d")
-                        ctx.reset()
-                        ctx.clearRect(0, 0, width, height)
-
-                        const activeColor = online ? fgColor : mutedColor
-                        ctx.fillStyle = activeColor
-                        ctx.strokeStyle = activeColor
-                        ctx.globalAlpha = online ? 0.92 : 0.45
-                        ctx.lineCap = "round"
-                        ctx.lineWidth = 1.35
-
-                        ctx.beginPath()
-                        ctx.arc(7.0, 11.2, 1.2, 0, Math.PI * 2, false)
-                        ctx.fill()
-
-                        ctx.beginPath()
-                        ctx.arc(7.0, 11.2, 4.0, -Math.PI * 0.77, -Math.PI * 0.23, false)
-                        ctx.stroke()
-
-                        ctx.beginPath()
-                        ctx.arc(7.0, 11.2, 6.9, -Math.PI * 0.77, -Math.PI * 0.23, false)
-                        ctx.stroke()
-
-                        if (!online) {
-                            ctx.globalAlpha = 0.65
-                            ctx.beginPath()
-                            ctx.moveTo(2.0, 12.0)
-                            ctx.lineTo(12.0, 2.0)
-                            ctx.stroke()
-                        }
-                    }
-                }
-
-                MouseArea {
-                    id: wifiArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: bar.toggleWifi()
-                }
+        Tool {
+            visible: quickControls.expanded && Config.spacesEnabled && bar.sysStatus.runningSpaceCount > 0 && bar.width >= 500
+            label: "Agent spaces · " + bar.sysStatus.runningSpaceCount + " running"
+            glyph: "layout/layout-columns"
+            onClicked: bar.toggleSpaces()
+        }
+        QuickControls {
+            id: quickControls
+            visible: bar.width >= 620
+            height: Math.min(bar.height - 4, 26)
+            onError: message => bar.controlError(message)
+        }
+        Tool {
+            id: powerButton
+            visible: bar.sysStatus.hasBattery
+            implicitWidth: batteryText.implicitWidth + 12
+            contentItem: Text {
+                id: batteryText
+                text: (bar.sysStatus.batteryCharging ? "+" : "") + bar.sysStatus.batteryPercent + "%"
+                color: powerButton.ink
+                font.family: Theme.fontSans
+                font.pixelSize: Theme.sizeSm
+                verticalAlignment: Text.AlignVCenter
+                horizontalAlignment: Text.AlignHCenter
             }
-
-            Item {
-                visible: bar.sysStatus && bar.sysStatus.hasBattery
-                width: 20
-                height: 20
-
-                Row {
-                    anchors.centerIn: parent
-                    spacing: 1
-
-                    Rectangle {
-                        width: 16
-                        height: 9
-                        radius: 2
-                        color: "transparent"
-                        border.color: (bar.sysStatus && !bar.sysStatus.batteryCharging && bar.sysStatus.batteryPercent <= 15) ? Theme.danger : Theme.fgMuted
-                        border.width: 1
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.top: parent.top
-                            anchors.bottom: parent.bottom
-                            anchors.margins: 2
-                            width: Math.max(1, Math.round((parent.width - 4) * ((bar.sysStatus ? bar.sysStatus.batteryPercent : 0) / 100.0)))
-                            radius: 1
-                            color: (bar.sysStatus && bar.sysStatus.batteryCharging)
-                                ? Theme.fg
-                                : ((bar.sysStatus && bar.sysStatus.batteryPercent <= 15) ? Theme.danger : Theme.fgMuted)
-                        }
-                    }
-
-                    Rectangle {
-                        width: 2
-                        height: 4
-                        radius: 1
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: Theme.fgMuted
-                    }
-                }
-            }
+            label: "Battery · " + bar.sysStatus.batteryPercent + "%" + (bar.sysStatus.batteryCharging ? " · Charging" : "")
+            ink: !bar.sysStatus.batteryCharging && bar.sysStatus.batteryPercent <= 15 ? Theme.danger : Theme.fg
+            onClicked: bar.togglePower()
+        }
+        Tool {
+            label: bar.quiet ? "Notifications · Do not disturb" : bar.unread ? "Unread notifications" : "Notifications"
+            glyph: bar.quiet ? "communication/bell-off" : "communication/bell"
+            emphasized: bar.unread && !bar.quiet
+            ink: emphasized ? Theme.accent : Theme.fgMuted
+            onClicked: bar.toggleNotifications()
+        }
+        Tool {
+            label: "Quick settings"
+            glyph: "system/sliders"
+            onClicked: bar.toggleQuick()
         }
     }
 }

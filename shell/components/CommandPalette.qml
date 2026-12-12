@@ -1,35 +1,36 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
-import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import "../config"
-import "../ui" as Ui
 
 PanelWindow {
-    id: palette
+    id: commandWindow
 
     signal triggerLauncher()
     signal triggerKeys()
     signal triggerToggleBar()
     signal triggerSettings()
+    signal triggerQuick()
+    signal triggerWelcome()
     signal triggerSpaces()
     signal clearNotifications()
     signal triggerLock()
 
     property bool opened: false
-    property string query: ""
-    property int selectedIndex: 0
+    readonly property alias query: panel.query
     property var filtered: []
-
-    readonly property int maxVisibleRows: 10
-    readonly property int itemHeight: Math.max(30, Theme.rowHeight + 2)
+    property bool historyMode: false
+    property var clips: []
 
     readonly property var commands: [
         {
             id: "launcher",
             category: "Panel",
             label: "Open App Launcher",
+            glyph: "system/grid",
             shortcut: "Super+Space",
             keywords: "apps launch search menu programs",
             action: "launcher"
@@ -38,6 +39,7 @@ PanelWindow {
             id: "learn-hotkeys",
             category: "Panel",
             label: "Learn Hotkeys",
+            glyph: "hardware/keyboard",
             shortcut: "Super+K",
             keywords: "keybindings shortcuts help cheat sheet learn",
             action: "keys"
@@ -46,6 +48,7 @@ PanelWindow {
             id: "toggle-bar",
             category: "Panel",
             label: "Toggle Top Bar",
+            glyph: "layout/layout-header",
             shortcut: "Super+Shift+Space",
             keywords: "bar waybar panel hide show",
             action: "toggleBar"
@@ -53,23 +56,57 @@ PanelWindow {
         {
             id: "settings",
             category: "Panel",
-            label: "Settings & Theme Panel",
+            label: "Appearance & Settings",
+            glyph: "system/settings",
             shortcut: "Super+,",
-            keywords: "preferences config appearance density",
+            keywords: "preferences config appearance density theme terminal opaque glassy transparent blur",
             action: "settings"
+        },
+        {
+            category: "Panel",
+            label: "Clipboard History",
+            glyph: "files/clipboard",
+            shortcut: "Super+Ctrl+V",
+            keywords: "search copy paste",
+            action: "history"
+        },
+        {
+            category: "Panel",
+            label: "Welcome to Veyra",
+            glyph: "navigation/compass",
+            keywords: "onboarding setup guide shortcuts",
+            action: "welcome"
         },
         {
             id: "spaces",
             category: "Panel",
             label: "Agent Spaces",
+            glyph: "layout/layout-columns",
             shortcut: "Super+Tab",
             keywords: "workspace tmux container agents",
             action: "spaces"
         },
         {
+            id: "quick",
+            category: "Panel",
+            label: "Quick Settings",
+            glyph: "system/sliders",
+            keywords: "wifi wi-fi bluetooth volume brightness night light do not disturb",
+            action: "quick"
+        },
+        {
+            id: "notifications",
+            category: "Panel",
+            label: "Notification History",
+            glyph: "communication/bell",
+            keywords: "messages inbox alerts do not disturb",
+            cmd: ["qs", "-c", "veyra", "ipc", "call", "notifications", "toggle"]
+        },
+        {
             id: "clear-notifications",
             category: "Panel",
             label: "Clear Notifications",
+            glyph: "actions/trash",
             shortcut: "Super+Shift+N",
             keywords: "dismiss alerts toast",
             action: "clearNotifications"
@@ -78,6 +115,7 @@ PanelWindow {
             id: "terminal",
             category: "Window",
             label: "Open Terminal",
+            glyph: "system/terminal",
             shortcut: "Super+Enter",
             keywords: "ghostty shell console tty",
             cmd: ["ghostty"]
@@ -86,6 +124,7 @@ PanelWindow {
             id: "screenshot",
             category: "Window",
             label: "Screenshot Region",
+            glyph: "layout/frame-crop",
             shortcut: "Super+Shift+S",
             keywords: "capture area screen print",
             cmd: ["niri", "msg", "action", "screenshot"]
@@ -94,6 +133,7 @@ PanelWindow {
             id: "overview",
             category: "Window",
             label: "Toggle Overview",
+            glyph: "layout/layout-mosaic",
             shortcut: "Super+O",
             keywords: "expose workspaces zoom",
             cmd: ["niri", "msg", "action", "toggle-overview"]
@@ -102,6 +142,7 @@ PanelWindow {
             id: "floating",
             category: "Window",
             label: "Toggle Floating",
+            glyph: "layout/layout-floating",
             shortcut: "Super+T",
             keywords: "float tile window",
             cmd: ["niri", "msg", "action", "toggle-window-floating"]
@@ -110,6 +151,7 @@ PanelWindow {
             id: "fullscreen",
             category: "Window",
             label: "Fullscreen Window",
+            glyph: "navigation/expand",
             shortcut: "Super+F",
             keywords: "fullscreen expand window",
             cmd: ["niri", "msg", "action", "fullscreen-window"]
@@ -118,6 +160,7 @@ PanelWindow {
             id: "maximize",
             category: "Window",
             label: "Maximize Column",
+            glyph: "navigation/maximize",
             shortcut: "Super+Alt+F",
             keywords: "expand width full column",
             cmd: ["niri", "msg", "action", "maximize-column"]
@@ -126,7 +169,8 @@ PanelWindow {
             id: "center",
             category: "Window",
             label: "Center Column",
-            shortcut: "Super+C",
+            glyph: "layout/layout-center",
+            shortcut: "Super+Shift+C",
             keywords: "align middle focus",
             cmd: ["niri", "msg", "action", "center-column"]
         },
@@ -134,14 +178,25 @@ PanelWindow {
             id: "reload-niri",
             category: "Window",
             label: "Reload Niri Config",
+            glyph: "actions/refresh",
             shortcut: "",
             keywords: "refresh keybinds compositor kdl",
             cmd: ["niri", "msg", "action", "load-config-file"]
         },
         {
+            id: "theme-veyra-dim",
+            category: "Theme",
+            label: "Dim",
+            glyph: "system/contrast",
+            shortcut: "",
+            keywords: "theme dim charcoal preset",
+            veyra: ["theme", "preset", "veyra-dim"]
+        },
+        {
             id: "theme-monochrome-dark",
             category: "Theme",
-            label: "Theme: Monochrome Dark",
+            label: "Monochrome Dark",
+            glyph: "system/moon",
             shortcut: "",
             keywords: "dark black obsidian preset",
             veyra: ["theme", "preset", "monochrome-dark"]
@@ -149,7 +204,8 @@ PanelWindow {
         {
             id: "theme-monochrome-light",
             category: "Theme",
-            label: "Theme: Monochrome Light",
+            label: "Monochrome Light",
+            glyph: "system/sun",
             shortcut: "",
             keywords: "light white paper preset",
             veyra: ["theme", "preset", "monochrome-light"]
@@ -157,7 +213,8 @@ PanelWindow {
         {
             id: "theme-slate",
             category: "Theme",
-            label: "Theme: Slate",
+            label: "Slate",
+            glyph: "media/palette",
             shortcut: "",
             keywords: "dark blue cool preset",
             veyra: ["theme", "preset", "slate"]
@@ -165,7 +222,8 @@ PanelWindow {
         {
             id: "theme-warm-mono",
             category: "Theme",
-            label: "Theme: Warm Mono",
+            label: "Warm Mono",
+            glyph: "media/palette",
             shortcut: "",
             keywords: "dark warm sepia preset",
             veyra: ["theme", "preset", "warm-mono"]
@@ -173,7 +231,8 @@ PanelWindow {
         {
             id: "layout-compact",
             category: "Layout",
-            label: "Layout: Compact",
+            label: "Compact",
+            glyph: "navigation/collapse",
             shortcut: "",
             keywords: "density small tight preset",
             veyra: ["config", "preset", "compact"]
@@ -181,7 +240,8 @@ PanelWindow {
         {
             id: "layout-balanced",
             category: "Layout",
-            label: "Layout: Balanced",
+            label: "Balanced",
+            glyph: "layout/layout-rows",
             shortcut: "",
             keywords: "density default medium preset",
             veyra: ["config", "preset", "balanced"]
@@ -189,7 +249,8 @@ PanelWindow {
         {
             id: "layout-spacious",
             category: "Layout",
-            label: "Layout: Spacious",
+            label: "Spacious",
+            glyph: "navigation/expand",
             shortcut: "",
             keywords: "density large hidpi preset",
             veyra: ["config", "preset", "spacious"]
@@ -198,6 +259,7 @@ PanelWindow {
             id: "snapshot-create",
             category: "Snapshot",
             label: "Create Snapshot",
+            glyph: "files/archive",
             shortcut: "",
             keywords: "btrfs snapper backup manual rollback",
             veyra: ["snapshot", "create", "manual"]
@@ -206,6 +268,7 @@ PanelWindow {
             id: "lock",
             category: "System",
             label: "Lock Screen",
+            glyph: "system/lock",
             shortcut: "Super+Esc",
             keywords: "lockscreen security session",
             action: "lock"
@@ -214,6 +277,7 @@ PanelWindow {
             id: "suspend",
             category: "System",
             label: "Suspend",
+            glyph: "system/moon",
             shortcut: "",
             keywords: "sleep power hibernate",
             cmd: ["systemctl", "suspend"]
@@ -222,6 +286,8 @@ PanelWindow {
             id: "reboot",
             category: "System",
             label: "Reboot",
+            glyph: "actions/refresh",
+            confirm: "Reboot now?",
             shortcut: "",
             keywords: "restart system power",
             cmd: ["systemctl", "reboot"]
@@ -230,22 +296,28 @@ PanelWindow {
             id: "poweroff",
             category: "System",
             label: "Power Off",
+            glyph: "system/power",
+            confirm: "Power Off now?",
             shortcut: "",
             keywords: "shutdown halt power",
             cmd: ["systemctl", "poweroff"]
         }
     ]
 
-    function open() {
+    function open(history = false) {
+        historyMode = history
+        if (history) listing.running = true
         opened = true
-        query = ""
-        selectedIndex = 0
         refreshFiltered()
-        searchInput.forceActiveFocus()
+        panel.start()
     }
 
     function close() {
         opened = false
+        historyMode = false
+        panel.query = ""
+        clips = []
+        refreshFiltered()
     }
 
     function toggle() {
@@ -277,14 +349,27 @@ PanelWindow {
         const q = query.trim().toLowerCase()
         const scored = []
 
-        for (let i = 0; i < commands.length; i++) {
-            const item = commands[i]
+        const entries = historyMode ? clips : commands
+        for (let i = 0; i < entries.length; i++) {
+            const item = entries[i]
             const s = scoreItem(item, q)
             if (s > 0) {
                 scored.push({ item: item, score: s, order: i })
             }
         }
 
+        if (q && !historyMode) {
+            for (const app of DesktopEntries.applications?.values || []) {
+                if (!app || app.noDisplay || !app.name) continue
+                const name = app.name.toLowerCase()
+                if (!name.includes(q)) continue
+                scored.push({
+                    item: { application: app, label: app.name, category: "Application" },
+                    score: name === q ? 101 : name.startsWith(q) ? 82 : 62,
+                    order: entries.length + scored.length
+                })
+            }
+        }
         if (q.length > 0) {
             scored.sort(function(a, b) {
                 if (a.score !== b.score) return b.score - a.score
@@ -297,65 +382,65 @@ PanelWindow {
             out.push(scored[i].item)
         }
         filtered = out
-
-        if (filtered.length === 0 || selectedIndex >= filtered.length || selectedIndex < 0) {
-            selectedIndex = 0
-        }
-    }
-
-    function moveSelection(delta) {
-        if (filtered.length === 0) return
-        let next = (selectedIndex + delta) % filtered.length
-        if (next < 0) next += filtered.length
-        selectedIndex = next
-        resultsView.positionViewAtIndex(selectedIndex, ListView.Contain)
-    }
-
-    function shellQuote(arg) {
-        return "'" + String(arg).replace(/'/g, "'\\''") + "'"
     }
 
     function runVeyra(args) {
-        if (veyraProc.running) veyraProc.running = false
-        const joined = args.map(shellQuote).join(" ")
-        veyraProc.command = [
-            "sh",
-            "-c",
-            "VEYRA=$(command -v veyra || echo /opt/veyra/cli/veyra); \"$VEYRA\" " + joined + " >/dev/null 2>&1"
-        ]
+        if (veyraProc.running) return
+        veyraProc.command = [Config.cliPath].concat(args)
         veyraProc.running = true
     }
 
     function executeItem(item) {
         if (!item) return
         close()
+        if (item.application) {
+            item.application.execute()
+            return
+        }
+        if (item.clipId) {
+            Quickshell.execDetached(["bash", "-o", "pipefail", "-c",
+                "printf '%s\\t\\n' \"$1\" | cliphist decode | wl-copy", "restore", item.clipId])
+            return
+        }
+        if (item.action === "history") {
+            open(true)
+            return
+        }
+        if (item.action === "welcome") {
+            triggerWelcome()
+            return
+        }
 
         if (item.action === "launcher") {
-            palette.triggerLauncher()
+            commandWindow.triggerLauncher()
             return
         }
         if (item.action === "keys") {
-            palette.triggerKeys()
+            commandWindow.triggerKeys()
             return
         }
         if (item.action === "toggleBar") {
-            palette.triggerToggleBar()
+            commandWindow.triggerToggleBar()
+            return
+        }
+        if (item.action === "quick") {
+            commandWindow.triggerQuick()
             return
         }
         if (item.action === "settings") {
-            palette.triggerSettings()
+            commandWindow.triggerSettings()
             return
         }
         if (item.action === "spaces") {
-            palette.triggerSpaces()
+            commandWindow.triggerSpaces()
             return
         }
         if (item.action === "clearNotifications") {
-            palette.clearNotifications()
+            commandWindow.clearNotifications()
             return
         }
         if (item.action === "lock") {
-            palette.triggerLock()
+            commandWindow.triggerLock()
             return
         }
         if (item.veyra) {
@@ -367,24 +452,32 @@ PanelWindow {
         }
     }
 
-    function executeSelected() {
-        if (filtered.length > 0 && selectedIndex >= 0 && selectedIndex < filtered.length) {
-            executeItem(filtered[selectedIndex])
-        }
-    }
-
-    onQueryChanged: {
-        selectedIndex = 0
-        refreshFiltered()
-    }
+    onQueryChanged: if (opened) refreshFiltered()
 
     Component.onCompleted: refreshFiltered()
 
     visible: opened
     anchors { top: true; bottom: true; left: true; right: true }
-    color: "transparent"
+    color: Qt.alpha(Theme.scrim, 0.20)
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+
+    Process {
+        id: listing
+        command: ["cliphist", "-preview-width", "300", "list"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (!commandWindow.historyMode) return
+                const rows = []
+                for (const line of text.split("\n")) {
+                    const match = /^(\d+)\t(.*)$/.exec(line)
+                    if (match) rows.push({clipId: match[1], label: match[2] || "Empty preview"})
+                }
+                commandWindow.clips = rows
+                commandWindow.refreshFiltered()
+            }
+        }
+    }
 
     Process {
         id: veyraProc
@@ -396,208 +489,16 @@ PanelWindow {
 
     MouseArea {
         anchors.fill: parent
-        onClicked: palette.close()
+        onClicked: commandWindow.close()
     }
 
-    Rectangle {
-        id: modal
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: parent.top
-        anchors.topMargin: 72
-        width: 560
-        implicitHeight: contentCol.implicitHeight + Theme.panelPadding * 2
-        radius: Theme.radius
-        color: Theme.surface
-        border.color: Theme.border
-        border.width: Theme.borderWidth
-        opacity: palette.opened ? 1 : 0
-        scale: palette.opened ? 1.0 : 0.98
-
-        Behavior on opacity { NumberAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-        Behavior on scale { NumberAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-        MouseArea {
-            anchors.fill: parent
-        }
-
-        ColumnLayout {
-            id: contentCol
-            anchors.fill: parent
-            anchors.margins: Theme.panelPadding
-            spacing: Theme.panelPadding
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 34
-                radius: Theme.radiusControl
-                color: Theme.surfaceAlt
-                border.color: searchInput.activeFocus ? Theme.borderFocus : Theme.border
-                border.width: Theme.borderWidth
-
-                Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 6
-                    spacing: 8
-
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-
-                        Text {
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Type a command..."
-                            color: Theme.fgMuted
-                            font.family: Theme.fontSans
-                            font.pixelSize: Theme.fontSize
-                            visible: searchInput.text.length === 0
-                        }
-
-                        TextInput {
-                            id: searchInput
-                            anchors.fill: parent
-                            verticalAlignment: TextInput.AlignVCenter
-                            color: Theme.fg
-                            selectionColor: Theme.accent
-                            selectedTextColor: Theme.onAccent
-                            font.family: Theme.fontSans
-                            font.pixelSize: Theme.fontSize
-                            clip: true
-                            text: palette.query
-                            onTextChanged: palette.query = text
-                            onAccepted: palette.executeSelected()
-
-                            Keys.onEscapePressed: palette.close()
-                            Keys.onDownPressed: palette.moveSelection(1)
-                            Keys.onUpPressed: palette.moveSelection(-1)
-                            Keys.onTabPressed: function(event) {
-                                palette.moveSelection(1)
-                                event.accepted = true
-                            }
-                            Keys.onBacktabPressed: function(event) {
-                                palette.moveSelection(-1)
-                                event.accepted = true
-                            }
-                            Keys.onPressed: function(event) {
-                                if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_N) {
-                                    palette.moveSelection(1)
-                                    event.accepted = true
-                                } else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_P) {
-                                    palette.moveSelection(-1)
-                                    event.accepted = true
-                                }
-                            }
-                        }
-                    }
-
-                    Ui.Badge {
-                        text: "Esc"
-                        badgeHeight: 20
-                        horizontalPad: 10
-                        fillColor: Theme.surface
-                        textColor: Theme.fgSubtle
-                    }
-                }
-            }
-
-            ListView {
-                id: resultsView
-                Layout.fillWidth: true
-                readonly property int visibleRows: Math.min(palette.filtered.length, palette.maxVisibleRows)
-                Layout.preferredHeight: visibleRows > 0
-                    ? (visibleRows * palette.itemHeight + Math.max(0, visibleRows - 1) * spacing)
-                    : 0
-                visible: palette.filtered.length > 0
-                clip: true
-                spacing: Theme.itemGap
-                model: palette.filtered
-                currentIndex: palette.selectedIndex
-                boundsBehavior: Flickable.StopAtBounds
-
-                delegate: Rectangle {
-                    required property var modelData
-                    required property int index
-
-                    readonly property bool isSelected: index === palette.selectedIndex
-
-                    width: resultsView.width
-                    height: palette.itemHeight
-                    radius: Theme.radiusControl
-                    color: isSelected
-                        ? Theme.surfaceAlt
-                        : (rowArea.containsMouse ? Theme.canvas : "transparent")
-
-                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 8
-                        spacing: Theme.gap
-
-                        Text {
-                            text: modelData.category || ""
-                            color: Theme.fgSubtle
-                            font.family: Theme.fontMono
-                            font.pixelSize: Theme.sizeXs
-                            Layout.preferredWidth: 64
-                            elide: Text.ElideRight
-                        }
-
-                        Text {
-                            text: modelData.label || ""
-                            color: Theme.fg
-                            font.family: Theme.fontSans
-                            font.pixelSize: Theme.fontSize
-                            font.weight: isSelected ? Font.Medium : Font.Normal
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-
-                        Ui.Badge {
-                            visible: (modelData.shortcut || "").length > 0
-                            text: modelData.shortcut || ""
-                            badgeHeight: 20
-                            horizontalPad: 10
-                            fillColor: isSelected ? Theme.surface : Theme.surfaceAlt
-                            textColor: isSelected ? Theme.fg : Theme.fgMuted
-                        }
-                    }
-
-                    MouseArea {
-                        id: rowArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onEntered: palette.selectedIndex = index
-                        onClicked: palette.executeItem(modelData)
-                    }
-                }
-            }
-
-            Rectangle {
-                visible: palette.filtered.length === 0
-                Layout.fillWidth: true
-                Layout.preferredHeight: palette.itemHeight
-                radius: Theme.radiusControl
-                color: "transparent"
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    anchors.right: parent.right
-                    anchors.rightMargin: 10
-                    elide: Text.ElideRight
-                    text: "No matching commands"
-                    color: Theme.fgMuted
-                    font.family: Theme.fontSans
-                    font.pixelSize: Theme.sizeSm
-                }
-            }
-        }
+    SearchPanel {
+        id: panel
+        entries: commandWindow.filtered
+        icon: commandWindow.historyMode ? "actions/copy" : "actions/search"
+        placeholder: commandWindow.historyMode ? "Search clipboard · Enter to copy" : "Search commands and apps"
+        emptyText: commandWindow.historyMode ? (listing.running ? "Loading…" : "No matching clips") : "No matching commands or apps"
+        onActivate: entry => commandWindow.executeItem(entry)
+        onDismiss: commandWindow.close()
     }
 }

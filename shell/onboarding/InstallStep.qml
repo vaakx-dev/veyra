@@ -37,7 +37,7 @@ ColumnLayout {
         visible: root.installState === "review"
 
         Text {
-            text: "Review & Install"
+            text: "Review and install"
             color: Theme.fg
             font.family: Theme.fontSans
             font.pixelSize: Theme.sizeLg
@@ -48,8 +48,8 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             radius: Theme.radiusControl
-            color: Theme.bg
-            border.color: Theme.border
+            color: "transparent"
+            border.color: Theme.hairline
             border.width: Theme.borderWidth
 
             ColumnLayout {
@@ -185,7 +185,7 @@ ColumnLayout {
             Layout.preferredHeight: Math.min(64, installErrorText.implicitHeight + 14)
             implicitHeight: Math.min(64, installErrorText.implicitHeight + 14)
             radius: Theme.radiusInner
-            color: Theme.bg
+            color: "transparent"
             border.color: Theme.danger
             border.width: Theme.borderWidth
             clip: true
@@ -227,8 +227,8 @@ ColumnLayout {
             Layout.minimumHeight: 100
             visible: root.showLogs
             radius: Theme.radiusControl
-            color: Theme.bg
-            border.color: Theme.border
+            color: "transparent"
+            border.color: Theme.hairline
             border.width: Theme.borderWidth
             clip: true
 

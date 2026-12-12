@@ -3,12 +3,13 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "Source.js" as Source
 
 Singleton {
     id: cfg
 
     readonly property string homeDir: Quickshell.env("HOME") || "/root"
-    readonly property string defaultPath: Quickshell.env("VEYRA_DEFAULT_CONFIG") || "/opt/veyra/config/veyra/config.json"
+    readonly property string defaultPath: Quickshell.env("VEYRA_DEFAULT_CONFIG") || Source.root + "/config/veyra/config.json"
     readonly property string userDir: expandHome(Quickshell.env("VEYRA_CONFIG_DIR") || (homeDir + "/.config/veyra"))
     readonly property string userPath: userDir + "/config.json"
 
@@ -16,6 +17,7 @@ Singleton {
     property var userData: ({})
     property var data: ({})
 
+    readonly property string cliPath: Quickshell.env("VEYRA_CLI") || Source.root + "/cli/veyra"
     readonly property var bar: (data && data.bar) ? data.bar : ({})
     readonly property var launcher: (data && data.launcher) ? data.launcher : ({})
     readonly property var notifications: (data && data.notifications) ? data.notifications : ({})

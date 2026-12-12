@@ -39,7 +39,7 @@ ColumnLayout {
     spacing: 14
 
     Text {
-        text: "Account & Region"
+        text: "Account and region"
         color: Theme.fg
         font.family: Theme.fontSans
         font.pixelSize: Theme.sizeLg
@@ -142,8 +142,8 @@ ColumnLayout {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     radius: Theme.radiusControl
-                    color: Theme.bg
-                    border.color: Theme.border
+                    color: "transparent"
+                    border.color: Theme.hairline
                     border.width: Theme.borderWidth
                     clip: true
 
@@ -162,7 +162,7 @@ ColumnLayout {
                             width: tzList.width
                             height: 26
                             radius: Theme.radiusInner
-                            color: selected ? Theme.surfaceAlt : (tzArea.containsMouse ? Theme.surface : "transparent")
+                            color: selected ? Theme.selection : (tzArea.containsMouse ? Theme.highlight : "transparent")
 
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter

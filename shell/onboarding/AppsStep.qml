@@ -26,7 +26,7 @@ ColumnLayout {
             spacing: 2
 
             Text {
-                text: "Opt-in Apps"
+                text: "Optional apps"
                 color: Theme.fg
                 font.family: Theme.fontSans
                 font.pixelSize: Theme.sizeLg
@@ -34,7 +34,7 @@ ColumnLayout {
             }
 
             Text {
-                text: "All optional. Everything else stays clean."
+                text: "Select the apps you want to install."
                 color: Theme.fgMuted
                 font.family: Theme.fontSans
                 font.pixelSize: Theme.sizeXs
@@ -78,8 +78,8 @@ ColumnLayout {
                     Layout.preferredHeight: 50
                     implicitHeight: 50
                     radius: Theme.radiusControl
-                    color: checked ? Theme.surfaceAlt : (appArea.containsMouse && avail ? Theme.surfaceHover : Theme.bg)
-                    border.color: checked ? Theme.borderFocus : Theme.border
+                    color: checked ? Theme.selection : (appArea.containsMouse && avail ? Theme.highlight : "transparent")
+                    border.color: activeFocus ? Theme.fgMuted : "transparent"
                     border.width: Theme.borderWidth
                     opacity: avail ? 1.0 : 0.42
 
@@ -103,7 +103,7 @@ ColumnLayout {
 
                             Text {
                                 anchors.centerIn: parent
-                                text: "x"
+                                text: "✓"
                                 color: Theme.onAccent
                                 font.family: Theme.fontMono
                                 font.pixelSize: 10

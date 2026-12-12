@@ -1,181 +1,105 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls.Basic as Controls
 import Quickshell
+import Quickshell.Bluetooth
 import Quickshell.Io
+import Quickshell.Networking
+import Quickshell.Services.UPower
 import Quickshell.Wayland
 import "../config"
 
+// Both triggers sit on the right. A direct Wi-Fi shortcut skips the parent page.
 PanelWindow {
     id: popover
 
-    property var sysStatus: null
+    required property var sysStatus
+    required property var controls
+    signal toggleSettings()
+
     property bool open: false
-    property bool scanning: false
-    property bool busy: false
-    property string connectedSsid: ""
-    property var networks: []
-    property var savedConnections: ({})
-    property string selectedSsid: ""
-    property string passwordText: ""
-    property string statusText: ""
+    property bool wifiShortcut: false
+    property string page: "Quick settings"
     property string errorText: ""
+    property int brightness: -1
+    property var selected: null
+    readonly property var adapter: Bluetooth.defaultAdapter
+    readonly property var devices: adapter ? adapter.devices.values.filter(d => d.paired || d.connected) : []
+    readonly property var wifi: Networking.devices.values.find(d => d.type === DeviceType.Wifi) || null
+    readonly property var networks: wifi && Networking.wifiEnabled ? wifi.networks.values
+        .filter(n => n.name.length > 0)
+        .sort((a,b) => Number(b.connected) - Number(a.connected) || Number(b.known) - Number(a.known)
+            || b.signalStrength - a.signalStrength || a.name.localeCompare(b.name)) : []
+    readonly property var connected: networks.find(n => n.connected) || null
 
-    function toggle() {
-        if (open) {
-            close()
-        } else {
-            openPopover()
-        }
+    function toggle(directWifi) {
+        if (open) close()
+        else openPopover(directWifi)
     }
+    readonly property string powerPage: sysStatus.hasBattery ? "Battery" : "Power mode"
+    readonly property string powerMode: PowerProfiles.profile === PowerProfile.PowerSaver ? "Power saver"
+        : PowerProfiles.profile === PowerProfile.Performance ? "Performance" : "Balanced"
 
-    function openPopover() {
+    function togglePower() {
+        if (open && page === powerPage) close()
+        else openPopover(false, powerPage)
+    }
+    function openPopover(directWifi, initialPage) {
+        wifiShortcut = !!directWifi
         open = true
-        selectedSsid = ""
-        passwordText = ""
-        errorText = ""
-        statusText = ""
-        refreshAll()
-        popoverCard.forceActiveFocus()
+        showPage(initialPage || (directWifi ? "Wi-Fi" : "Quick settings"))
+        readBrightness.running = true
+        appear.restart()
     }
-
+    function showPage(next) {
+        page = next
+        selected = null
+        password.clear()
+        errorText = ""
+        scroll.contentY = 0
+        card.forceActiveFocus()
+        if (next === "Wi-Fi" && wifi && Networking.wifiEnabled) scan.running = true
+    }
     function close() {
         open = false
-        selectedSsid = ""
-        passwordText = ""
+        selected = null
+        password.clear()
+    }
+    function back() {
+        if (selected) {
+            selected = null
+            password.clear()
+            card.forceActiveFocus()
+        } else if (page === "Quick settings" || wifiShortcut) close()
+        else showPage("Quick settings")
+    }
+    function choose(net) {
         errorText = ""
-        statusText = ""
-    }
-
-    function refreshAll() {
-        if (!savedProc.running) {
-            savedProc.running = true
-        }
-        if (!scanProc.running) {
-            scanning = true
-            scanProc.running = true
+        password.clear()
+        selected = null
+        if (net.connected) net.disconnect()
+        else if (net.known || net.security === WifiSecurityType.Open || net.security === WifiSecurityType.Owe) net.connect()
+        else {
+            selected = net
+            scroll.contentY = 0
+            password.forceActiveFocus()
         }
     }
-
-    function splitNmcliLine(line) {
-        const parts = []
-        let current = ""
-        for (let i = 0; i < line.length; i++) {
-            const ch = line.charAt(i)
-            if (ch === "\\" && i + 1 < line.length) {
-                current += line.charAt(i + 1)
-                i += 1
-            } else if (ch === ":") {
-                parts.push(current)
-                current = ""
-            } else {
-                current += ch
-            }
-        }
-        parts.push(current)
-        return parts
-    }
-
-    function parseNetworks(rawText) {
-        const lines = (rawText || "").split("\n")
-        const bySsid = {}
-        let activeSsid = ""
-
-        for (let i = 0; i < lines.length; i++) {
-            const line = lines[i].trim()
-            if (line.length === 0) continue
-            const parts = splitNmcliLine(line)
-            if (parts.length < 4) continue
-
-            const inUse = parts[0].trim() === "*"
-            const security = parts[parts.length - 1].trim()
-            const signalVal = parseInt(parts[parts.length - 2].trim(), 10)
-            const signal = isNaN(signalVal) ? 0 : Math.max(0, Math.min(100, signalVal))
-            const ssid = parts.slice(1, parts.length - 2).join(":").trim()
-            if (ssid.length === 0) continue
-
-            if (inUse) {
-                activeSsid = ssid
-            }
-
-            const secured = security.length > 0 && security !== "--"
-            const entry = {
-                ssid: ssid,
-                signal: signal,
-                security: secured ? security : "",
-                secured: secured,
-                inUse: inUse
-            }
-
-            const existing = bySsid[ssid]
-            if (!existing || (inUse && !existing.inUse) || (inUse === existing.inUse && signal > existing.signal)) {
-                bySsid[ssid] = entry
-            }
-        }
-
-        const list = []
-        const keys = Object.keys(bySsid)
-        for (let j = 0; j < keys.length; j++) {
-            if (!bySsid[keys[j]].inUse) {
-                list.push(bySsid[keys[j]])
-            }
-        }
-        list.sort(function(a, b) {
-            if (b.signal !== a.signal) return b.signal - a.signal
-            return a.ssid.toLowerCase().localeCompare(b.ssid.toLowerCase())
-        })
-
-        connectedSsid = activeSsid
-        networks = list
-    }
-
-    function handleNetworkClick(net) {
-        if (busy || !net || !net.ssid) return
+    function connectSelected() {
+        if (!selected || !password.length || selected.stateChanging) return
         errorText = ""
-        statusText = ""
-        if (!net.secured) {
-            selectedSsid = ""
-            passwordText = ""
-            connectTo(net.ssid, "", false)
-            return
-        }
-        if (savedConnections[net.ssid]) {
-            selectedSsid = ""
-            passwordText = ""
-            connectTo(net.ssid, "", true)
-            return
-        }
-        if (selectedSsid === net.ssid) {
-            selectedSsid = ""
-            passwordText = ""
-        } else {
-            selectedSsid = net.ssid
-            passwordText = ""
-            passwordFocusTimer.restart()
-        }
+        selected.connectWithPsk(password.text)
+        password.clear()
     }
 
-    function connectTo(ssid, password, useSaved) {
-        if (actionProc.running || !ssid) return
-        busy = true
-        errorText = ""
-        statusText = "Connecting to " + ssid + "..."
-        if (useSaved) {
-            actionProc.command = ["nmcli", "con", "up", "id", ssid]
-        } else if (password && password.length > 0) {
-            actionProc.command = ["nmcli", "dev", "wifi", "connect", ssid, "password", password]
-        } else {
-            actionProc.command = ["nmcli", "dev", "wifi", "connect", ssid]
+    onConnectedChanged: {
+        if (connected && connected === selected) {
+            selected = null
+            password.clear()
         }
-        actionProc.running = true
-    }
-
-    function disconnectActive() {
-        if (actionProc.running || connectedSsid.length === 0) return
-        busy = true
-        errorText = ""
-        statusText = "Disconnecting..."
-        actionProc.command = ["nmcli", "con", "down", "id", connectedSsid]
-        actionProc.running = true
+        sysStatus.refreshNetwork()
     }
 
     visible: open
@@ -185,425 +109,583 @@ PanelWindow {
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
 
-    Timer {
-        id: passwordFocusTimer
-        interval: 20
-        repeat: false
-        onTriggered: {
-            if (passwordInput.visible) {
-                passwordInput.forceActiveFocus()
-            }
+    Process {
+        id: scan
+        command: ["nmcli", "device", "wifi", "rescan"]
+        onExited: code => {
+            if (code !== 0 && popover.open && popover.page === "Wi-Fi" && Networking.wifiEnabled && !popover.networks.length)
+                popover.errorText = "Couldn’t refresh networks. Try again shortly."
         }
     }
 
     Process {
-        id: savedProc
-        command: ["nmcli", "-t", "-f", "NAME", "con", "show"]
+        id: readBrightness
+        command: ["brightnessctl", "-c", "backlight", "-m"]
         stdout: StdioCollector {
             onStreamFinished: {
-                const map = {}
-                const lines = (text || "").split("\n")
-                for (let i = 0; i < lines.length; i++) {
-                    const name = lines[i].trim()
-                    if (name.length > 0) {
-                        map[name] = true
-                    }
+                const value = text.match(/(\d+)%/)
+                popover.brightness = value ? Number(value[1]) : -1
+            }
+        }
+    }
+
+    // Keep the last requested value during a drag, even if the backend is slow.
+    component Writer: Process {
+        id: writer
+        required property var prefix
+        property int pending: -1
+        function update(value) {
+            pending = value
+            if (!running) flush()
+        }
+        function flush() {
+            command = prefix.concat([pending + "%"])
+            pending = -1
+            running = true
+        }
+        onExited: code => {
+            if (pending >= 0) Qt.callLater(() => { if (!running && pending >= 0) flush() })
+            else if (code !== 0) {
+                popover.errorText = "Couldn’t apply this level."
+                readBrightness.running = true
+                popover.sysStatus.refreshVolume()
+            }
+        }
+    }
+    Writer { id: brightnessWriter; prefix: ["brightnessctl", "-c", "backlight", "set"] }
+    Writer { id: volumeWriter; prefix: ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@"] }
+
+    component Label: Text {
+        font.family: Theme.fontSans
+        font.pixelSize: Theme.sizeSm
+        color: Theme.fg
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        verticalAlignment: Text.AlignVCenter
+    }
+
+    component Action: Controls.Button {
+        id: action
+        property string glyph: ""
+        property string detail: ""
+        property bool primary: false
+        property bool chosen: false
+        property bool more: false
+        hoverEnabled: true
+        padding: 7
+        readonly property bool iconOnly: !text && !detail && !!glyph
+        implicitHeight: iconOnly ? 30 : 34
+        implicitWidth: iconOnly ? 30 : implicitContentWidth + 14
+        opacity: enabled ? 1 : 0.55
+        Accessible.name: text + (detail ? " " + detail : "")
+        onVisualFocusChanged: {
+            if (!visualFocus) return
+            const top = mapToItem(content, 0, 0).y
+            if (top < scroll.contentY) scroll.contentY = top
+            else if (top + height > scroll.contentY + scroll.height)
+                scroll.contentY = Math.max(0, top + height - scroll.height)
+        }
+        contentItem: RowLayout {
+            spacing: 9
+            UiIcon {
+                visible: name.length > 0
+                name: action.glyph
+                color: Theme.fg
+            }
+            Label {
+                visible: text.length > 0
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: action.text
+                color: action.primary ? Theme.onAccent : Theme.fg
+                font.weight: action.primary || action.chosen ? Font.Medium : Font.Normal
+            }
+            Label {
+                visible: text.length > 0
+                Layout.maximumWidth: action.width * 0.47
+                text: action.detail
+                color: Theme.fgMuted
+            }
+            UiIcon {
+                visible: action.more
+                name: "navigation/chevron-right"
+                color: Theme.fgMuted
+            }
+        }
+        background: Rectangle {
+            radius: Theme.radiusControl
+            color: action.primary ? Theme.accent : action.down ? Theme.surfaceHover
+                : action.chosen ? Theme.selection : action.hovered ? Theme.highlight : "transparent"
+            border.width: action.visualFocus ? 1 : 0
+            border.color: Theme.fgMuted
+            Behavior on color { ColorAnimation { duration: Theme.motionMs } }
+        }
+    }
+
+    component Toggle: Controls.Switch {
+        id: toggle
+        required property bool active
+        checked: active
+        padding: 0
+        implicitWidth: 42
+        implicitHeight: 32
+        opacity: enabled ? 1 : 0.5
+        indicator: Rectangle {
+            anchors.centerIn: parent
+            width: 34
+            height: 20
+            radius: 10
+            color: toggle.active ? Theme.accent : Theme.surfaceHover
+            border.color: Theme.fg
+            border.width: toggle.visualFocus ? 1 : 0
+            Rectangle {
+                x: toggle.active ? 17 : 3
+                y: 3
+                width: 14
+                height: 14
+                radius: 7
+                color: toggle.active ? Theme.onAccent : Theme.fgMuted
+                Behavior on x { NumberAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+            }
+        }
+    }
+
+    component Level: RowLayout {
+        id: line
+        required property string label
+        required property string glyph
+        required property int level
+        property bool muted: false
+        property bool muteable: false
+        signal changed(int percent)
+        Layout.fillWidth: true
+        spacing: 8
+        Action {
+            glyph: line.glyph
+            enabled: line.muteable
+            opacity: 1
+            Accessible.name: line.muteable ? (line.muted ? "Unmute" : "Mute") : line.label
+            onClicked: popover.sysStatus.toggleMute()
+        }
+        Controls.Slider {
+            id: slider
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            implicitHeight: 32
+            from: line.muteable ? 0 : 1
+            to: 100
+            stepSize: 1
+            value: line.level
+            Accessible.name: line.label
+            onMoved: line.changed(Math.round(value))
+            padding: 0
+            background: Rectangle {
+                x: 7
+                y: Math.round((slider.height - height) / 2)
+                width: slider.availableWidth - 14
+                height: 3
+                radius: 2
+                color: Theme.surfaceHover
+                Rectangle {
+                    radius: 2
+                    width: slider.visualPosition * parent.width
+                    height: parent.height
+                    color: line.muted ? Theme.fgSubtle : Theme.accent
                 }
-                popover.savedConnections = map
             }
+            handle: Rectangle {
+                x: slider.visualPosition * (slider.availableWidth - width)
+                y: (slider.height - height) / 2
+                implicitWidth: 15
+                implicitHeight: 15
+                radius: 8
+                color: line.muted ? Theme.fgMuted : Theme.accent
+                scale: slider.pressed || slider.visualFocus ? 1.2 : 1
+                Behavior on scale { NumberAnimation { duration: Theme.motionMs } }
+            }
+        }
+        Label {
+            Layout.preferredWidth: 50
+            horizontalAlignment: Text.AlignRight
+            text: line.muted ? "Muted" : Math.round(slider.value) + "%"
+            color: Theme.fgMuted
         }
     }
 
-    Process {
-        id: scanProc
-        command: ["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "yes"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                popover.parseNetworks(text)
-            }
-        }
-        onExited: function(code, status) {
-            popover.scanning = false
-        }
-    }
-
-    Process {
-        id: actionProc
-        stderr: StdioCollector {
-            onStreamFinished: {
-                const err = (text || "").trim()
-                if (err.length > 0) {
-                    popover.errorText = err
-                }
-            }
-        }
-        onExited: function(code, status) {
-            popover.busy = false
-            popover.statusText = ""
-            if (code === 0) {
-                popover.selectedSsid = ""
-                popover.passwordText = ""
-                popover.errorText = ""
-            } else if (popover.errorText.length === 0) {
-                popover.errorText = "Connection failed"
-            }
-            if (popover.sysStatus) {
-                popover.sysStatus.refreshNetwork()
-            }
-            popover.refreshAll()
-        }
-    }
-
-    MouseArea {
-        anchors.fill: parent
-        onClicked: popover.close()
-    }
-
+    MouseArea { anchors.fill: parent; onClicked: popover.close() }
     Rectangle {
-        id: popoverCard
-        focus: true
-        anchors.right: parent.right
-        anchors.rightMargin: 8
-        anchors.top: Config.barPosition !== "bottom" ? parent.top : undefined
-        anchors.topMargin: Config.barPosition !== "bottom" ? (Config.barHeight + 8) : 0
-        anchors.bottom: Config.barPosition === "bottom" ? parent.bottom : undefined
-        anchors.bottomMargin: Config.barPosition === "bottom" ? (Config.barHeight + 8) : 0
-        width: 288
-        height: contentCol.implicitHeight + Theme.panelPadding * 2
+        id: card
+        x: parent.width - width - 8
+        y: Config.barPosition === "bottom" ? parent.height - height - Config.barHeight - 8 : Config.barHeight + 8
+        width: Math.min(352, parent.width - 16)
+        height: Math.min(parent.height - Config.barHeight - 16, content.implicitHeight + 24)
         radius: Theme.radius
         color: Theme.surface
-        border.color: Theme.border
-        border.width: Theme.borderWidth
-
-        Keys.onEscapePressed: popover.close()
-
-        MouseArea {
-            anchors.fill: parent
+        focus: true
+        Keys.onEscapePressed: popover.back()
+        NumberAnimation {
+            id: appear
+            target: card
+            property: "opacity"
+            from: 0.25
+            to: 1
+            duration: Theme.motionMs
         }
+        MouseArea { anchors.fill: parent }
+        Flickable {
+            id: scroll
+            anchors.fill: parent
+            anchors.margins: 12
+            contentWidth: width
+            contentHeight: content.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
 
-        ColumnLayout {
-            id: contentCol
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: Theme.panelPadding
-            spacing: Theme.itemGap
-
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.leftMargin: 6
-                Layout.rightMargin: 4
-                Layout.topMargin: 2
-                Layout.bottomMargin: 2
-                spacing: Theme.gap
-
-                Text {
-                    text: "Wi-Fi"
-                    color: Theme.fg
-                    font.family: Theme.fontSans
-                    font.pixelSize: Theme.sizeSm
-                    font.weight: Font.Medium
-                }
-
-                Item { Layout.fillWidth: true }
-
-                Rectangle {
-                    width: rescanLabel.implicitWidth + 14
-                    height: 22
-                    radius: Theme.radiusInner
-                    color: rescanArea.containsMouse ? Theme.surfaceAlt : "transparent"
-
-                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                    Text {
-                        id: rescanLabel
-                        anchors.centerIn: parent
-                        text: popover.scanning ? "Scanning" : "Rescan"
-                        color: popover.scanning ? Theme.fgSubtle : Theme.fgMuted
-                        font.family: Theme.fontMono
-                        font.pixelSize: Theme.sizeXs
-                    }
-
-                    MouseArea {
-                        id: rescanArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        enabled: !popover.scanning && !popover.busy
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: popover.refreshAll()
-                    }
-                }
-            }
-
-            Rectangle {
-                visible: popover.connectedSsid.length > 0
-                Layout.fillWidth: true
-                height: 34
-                radius: Theme.radiusControl
-                color: Theme.surfaceAlt
+            ColumnLayout {
+                id: content
+                width: scroll.width
+                spacing: 4
 
                 RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 8
-                    anchors.rightMargin: 6
-                    spacing: 6
-
-                    Rectangle {
-                        width: 6
-                        height: 6
-                        radius: 3
-                        color: Theme.fg
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Action {
+                        visible: popover.page !== "Quick settings" && !popover.wifiShortcut
+                        glyph: "navigation/chevron-left"
+                        Accessible.name: "Back"
+                        onClicked: popover.showPage("Quick settings")
                     }
-
-                    Text {
+                    Label {
                         Layout.fillWidth: true
-                        text: popover.connectedSsid
-                        elide: Text.ElideRight
-                        color: Theme.fg
-                        font.family: Theme.fontSans
-                        font.pixelSize: Theme.sizeSm
-                        font.weight: Font.Medium
+                        Layout.leftMargin: 6
+                        text: popover.page
+                        font.pixelSize: Theme.sizeLg
+                        font.weight: Font.DemiBold
                     }
-
-                    Rectangle {
-                        width: discLabel.implicitWidth + 12
-                        height: 22
-                        radius: Theme.radiusInner
-                        color: discArea.containsMouse ? Theme.fg : Theme.surface
-
-                        Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                        Text {
-                            id: discLabel
-                            anchors.centerIn: parent
-                            text: "Disconnect"
-                            color: discArea.containsMouse ? Theme.onAccent : Theme.fgMuted
-                            font.family: Theme.fontMono
-                            font.pixelSize: Theme.sizeXs
+                    Toggle {
+                        visible: popover.page === "Wi-Fi"
+                        Accessible.name: "Wi-Fi"
+                        enabled: !!popover.wifi && Networking.wifiHardwareEnabled
+                        active: Networking.wifiEnabled && !!popover.wifi
+                        onClicked: {
+                            popover.selected = null
+                            password.clear()
+                            popover.errorText = ""
+                            Networking.wifiEnabled = !active
                         }
+                    }
+                    Toggle {
+                        visible: popover.page === "Bluetooth" && !!popover.adapter
+                        Accessible.name: "Bluetooth"
+                        active: !!popover.adapter && popover.adapter.enabled
+                        onClicked: if (popover.adapter) popover.adapter.enabled = !active
+                    }
+                    Action {
+                        visible: popover.page === "Quick settings"
+                        glyph: "system/settings"
+                        Accessible.name: "Appearance settings"
+                        onClicked: popover.toggleSettings()
+                    }
+                    Action {
+                        visible: popover.page === "Wi-Fi" && popover.wifi && Networking.wifiEnabled
+                        enabled: !scan.running
+                        glyph: "actions/refresh"
+                        Accessible.name: "Refresh networks"
+                        onClicked: { popover.errorText = ""; scan.running = true }
+                    }
+                    Action {
+                        glyph: "actions/close"
+                        Accessible.name: "Close"
+                        onClicked: popover.close()
+                    }
+                }
 
-                        MouseArea {
-                            id: discArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            enabled: !popover.busy
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: popover.disconnectActive()
+                Label {
+                    visible: text.length > 0
+                    Layout.fillWidth: true
+                    Layout.margins: 6
+                    text: popover.errorText
+                    wrapMode: Text.Wrap
+                    color: Theme.danger
+                }
+
+                ColumnLayout {
+                    visible: popover.page === "Quick settings" && (popover.sysStatus.volumeLevel >= 0 || popover.brightness >= 0)
+                    Layout.fillWidth: true
+                    spacing: 3
+                    Level {
+                        visible: level >= 0
+                        label: "Volume"
+                        muteable: true
+                        muted: popover.sysStatus.volumeMuted
+                        glyph: muted ? "hardware/mute" : "hardware/volume"
+                        level: popover.sysStatus.volumeLevel
+                        onChanged: percent => {
+                            const sys = popover.sysStatus
+                            if (sys.pwReady) sys.pwSink.audio.volume = percent / 100
+                            else {
+                                sys.applyVolume(percent, sys.volumeMuted)
+                                volumeWriter.update(percent)
+                            }
+                        }
+                    }
+                    Level {
+                        visible: level >= 0
+                        label: "Brightness"
+                        glyph: "system/sun"
+                        level: popover.brightness
+                        onChanged: percent => {
+                            popover.brightness = percent
+                            brightnessWriter.update(percent)
+                        }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.margins: 6
+                        color: Theme.hairline
+                        visible: !!popover.wifi || !!popover.adapter
+                        implicitHeight: 1
+                    }
+                }
+
+                RowLayout {
+                    visible: popover.page === "Quick settings" && !!popover.wifi
+                    Layout.fillWidth: true
+                    Action {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: "Wi-Fi"
+                        glyph: "hardware/wifi"
+                        more: true
+                        detail: !popover.wifi ? "Unavailable" : !Networking.wifiEnabled ? "Off"
+                            : popover.connected ? popover.connected.name : "On"
+                        onClicked: popover.showPage("Wi-Fi")
+                    }
+                    Toggle {
+                        Accessible.name: "Wi-Fi"
+                        enabled: !!popover.wifi && Networking.wifiHardwareEnabled
+                        active: Networking.wifiEnabled && !!popover.wifi
+                        onClicked: {
+                            popover.selected = null
+                            password.clear()
+                            Networking.wifiEnabled = !active
                         }
                     }
                 }
-            }
 
-            Text {
-                visible: popover.statusText.length > 0
-                Layout.fillWidth: true
-                Layout.leftMargin: 6
-                Layout.rightMargin: 6
-                text: popover.statusText
-                color: Theme.fgMuted
-                font.family: Theme.fontMono
-                font.pixelSize: Theme.sizeXs
-                elide: Text.ElideRight
-            }
+                RowLayout {
+                    visible: !!popover.adapter && popover.page === "Quick settings"
+                    Layout.fillWidth: true
+                    Action {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: "Bluetooth"
+                        glyph: "hardware/bluetooth"
+                        more: true
+                        detail: popover.adapter && popover.adapter.enabled ? "On" : "Off"
+                        onClicked: popover.showPage("Bluetooth")
+                    }
+                    Toggle {
+                        Accessible.name: "Bluetooth"
+                        active: !!popover.adapter && popover.adapter.enabled
+                        onClicked: if (popover.adapter) popover.adapter.enabled = !active
+                    }
+                }
 
-            Text {
-                visible: popover.errorText.length > 0
-                Layout.fillWidth: true
-                Layout.leftMargin: 6
-                Layout.rightMargin: 6
-                text: popover.errorText
-                color: Theme.danger
-                font.family: Theme.fontMono
-                font.pixelSize: Theme.sizeXs
-                wrapMode: Text.WordWrap
-            }
-
-            Rectangle {
-                visible: popover.selectedSsid.length > 0
-                Layout.fillWidth: true
-                height: 60
-                radius: Theme.radiusControl
-                color: Theme.surfaceAlt
+                Action {
+                    visible: popover.page === "Quick settings"
+                    Layout.fillWidth: true
+                    glyph: "hardware/battery"
+                    text: "Power mode"
+                    detail: popover.powerMode
+                    more: true
+                    onClicked: popover.showPage(popover.powerPage)
+                }
 
                 ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 6
-                    spacing: 4
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: "Password for " + popover.selectedSsid
+                    visible: popover.page === popover.powerPage
+                    Layout.fillWidth: true
+                    spacing: 3
+                    Label {
+                        visible: popover.sysStatus.hasBattery
+                        Layout.margins: 7
+                        text: popover.sysStatus.batteryPercent + "%" + (popover.sysStatus.batteryCharging ? " · Charging" : "")
                         color: Theme.fgMuted
-                        font.family: Theme.fontMono
-                        font.pixelSize: Theme.sizeXs
-                        elide: Text.ElideRight
                     }
+                    Repeater {
+                        model: [
+                            { name: "Power saver", value: PowerProfile.PowerSaver },
+                            { name: "Balanced", value: PowerProfile.Balanced },
+                            { name: "Performance", value: PowerProfile.Performance }
+                        ]
+                        delegate: Action {
+                            required property var modelData
+                            visible: modelData.value !== PowerProfile.Performance || PowerProfiles.hasPerformanceProfile
+                            Layout.fillWidth: true
+                            text: modelData.name
+                            chosen: PowerProfiles.profile === modelData.value
+                            detail: chosen ? "Active" : ""
+                            onClicked: {
+                                if (chosen) return
+                                popover.errorText = ""
+                                verifyMode.requested = modelData.value
+                                PowerProfiles.profile = modelData.value
+                                verifyMode.restart()
+                            }
+                        }
+                    }
+                    Timer {
+                        id: verifyMode
+                        property int requested
+                        interval: 1800
+                        onTriggered: {
+                            if (popover.open && popover.page === popover.powerPage && PowerProfiles.profile !== requested)
+                                popover.errorText = "Couldn’t switch power mode."
+                        }
+                    }
+                }
 
+                ColumnLayout {
+                    visible: popover.page === "Quick settings"
+                    Layout.fillWidth: true
+                    spacing: 3
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.margins: 6
+                        color: Theme.hairline
+                        implicitHeight: 1
+                    }
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 4
-
-                        Rectangle {
+                        Action {
                             Layout.fillWidth: true
-                            height: 26
-                            radius: Theme.radiusInner
-                            color: Theme.surface
-                            border.color: passwordInput.activeFocus ? Theme.borderFocus : Theme.border
-                            border.width: Theme.borderWidth
+                            text: "DND"
+                            glyph: "system/do-not-disturb"
+                            chosen: popover.controls.quiet
+                            Accessible.name: "Do not disturb " + (chosen ? "on" : "off")
+                            onClicked: popover.controls.quiet = !popover.controls.quiet
+                        }
+                        Action {
+                            Layout.fillWidth: true
+                            text: "Night light"
+                            glyph: "system/moon"
+                            chosen: popover.controls.nightEnabled
+                            Accessible.name: text + (chosen ? " on" : " off")
+                            onClicked: popover.controls.toggleNight()
+                        }
+                        Action {
+                            Layout.fillWidth: true
+                            visible: popover.controls.light >= 0
+                            text: "Keys"
+                            glyph: "hardware/keyboard"
+                            chosen: popover.controls.light > 0
+                            detail: chosen ? String(popover.controls.light) : ""
+                            Accessible.name: "Keyboard light " + (chosen ? detail : "off")
+                            onClicked: popover.controls.cycleKeyboard()
+                        }
+                    }
+                }
 
-                            TextInput {
-                                id: passwordInput
-                                anchors.fill: parent
-                                anchors.leftMargin: 6
-                                anchors.rightMargin: 6
-                                verticalAlignment: Text.AlignVCenter
-                                echoMode: TextInput.Password
-                                color: Theme.fg
-                                selectionColor: Theme.accent
-                                selectedTextColor: Theme.onAccent
-                                font.family: Theme.fontMono
-                                font.pixelSize: Theme.sizeXs
-                                text: popover.passwordText
-                                onTextChanged: popover.passwordText = text
-                                Keys.onReturnPressed: popover.connectTo(popover.selectedSsid, popover.passwordText, false)
-                                Keys.onEnterPressed: popover.connectTo(popover.selectedSsid, popover.passwordText, false)
-                                Keys.onEscapePressed: popover.close()
+                Label {
+                    visible: popover.page === "Wi-Fi" && (!popover.wifi || !Networking.wifiEnabled || !Networking.wifiHardwareEnabled)
+                    Layout.margins: 6
+                    text: !popover.wifi ? "Wi-Fi unavailable" : !Networking.wifiHardwareEnabled
+                        ? "Wi-Fi is blocked by the hardware switch" : "Wi-Fi is off"
+                    color: Theme.fgMuted
+                }
 
-                                Text {
-                                    anchors.fill: parent
-                                    verticalAlignment: Text.AlignVCenter
-                                    text: "Enter password..."
-                                    color: Theme.fgSubtle
-                                    font.family: Theme.fontMono
-                                    font.pixelSize: Theme.sizeXs
-                                    visible: passwordInput.text.length === 0
-                                }
+                ColumnLayout {
+                    visible: popover.page === "Wi-Fi" && !!popover.wifi && Networking.wifiEnabled && Networking.wifiHardwareEnabled
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Label {
+                        visible: !!popover.selected
+                        text: popover.selected ? "Password for " + popover.selected.name : ""
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 6
+                        color: Theme.fgMuted
+                    }
+                    RowLayout {
+                        visible: !!popover.selected
+                        Layout.fillWidth: true
+                        Controls.TextField {
+                            id: password
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            implicitHeight: 34
+                            echoMode: TextInput.Password
+                            Accessible.name: "Wi-Fi password"
+                            font.family: Theme.fontSans
+                            font.pixelSize: Theme.sizeMd
+                            color: Theme.fg
+                            onAccepted: popover.connectSelected()
+                            background: Rectangle {
+                                color: "transparent"
+                                radius: Theme.radiusControl
+                                border.color: password.activeFocus ? Theme.fgMuted : Theme.border
                             }
                         }
-
-                        Rectangle {
-                            width: connectLabel.implicitWidth + 14
-                            height: 26
-                            radius: Theme.radiusInner
-                            color: connectArea.containsMouse ? Theme.fg : Theme.surface
-
-                            Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                            Text {
-                                id: connectLabel
-                                anchors.centerIn: parent
-                                text: "Connect"
-                                color: connectArea.containsMouse ? Theme.onAccent : Theme.fg
-                                font.family: Theme.fontMono
-                                font.pixelSize: Theme.sizeXs
-                                font.weight: Font.Medium
-                            }
-
-                            MouseArea {
-                                id: connectArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                enabled: !popover.busy && popover.passwordText.length > 0
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: popover.connectTo(popover.selectedSsid, popover.passwordText, false)
+                        Action {
+                            primary: true
+                            text: "Connect"
+                            enabled: password.length > 0 && popover.selected && !popover.selected.stateChanging
+                            onClicked: popover.connectSelected()
+                        }
+                    }
+                    Label {
+                        visible: !popover.networks.length && !popover.errorText
+                        Layout.margins: 6
+                        text: scan.running ? "Looking for networks…" : "No networks found"
+                        color: Theme.fgMuted
+                    }
+                    Repeater {
+                        model: ScriptModel { values: popover.page === "Wi-Fi" && popover.open ? popover.networks : [] }
+                        delegate: Action {
+                            id: wifiItem
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            glyph: modelData.connected ? "actions/check" : modelData.security === WifiSecurityType.Open ? "hardware/wifi" : "system/lock"
+                            text: modelData.name
+                            enabled: !modelData.stateChanging
+                            chosen: modelData === popover.selected || modelData.connected
+                            detail: modelData.stateChanging ? "Updating…" : modelData.connected ? "Disconnect"
+                                : (modelData.known ? "Saved · " : "") + Math.round(modelData.signalStrength * 100) + "%"
+                            onClicked: popover.choose(modelData)
+                            Connections {
+                                target: wifiItem.modelData
+                                function onConnectionFailed(reason) {
+                                    popover.errorText = "Couldn’t connect to " + wifiItem.modelData.name
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            Rectangle {
-                Layout.fillWidth: true
-                height: 1
-                color: Theme.hairline
-            }
-
-            Rectangle {
-                visible: popover.networks.length === 0 && !popover.scanning
-                Layout.fillWidth: true
-                height: Theme.rowHeight
-                color: "transparent"
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 6
-                    text: "No networks found"
-                    color: Theme.fgMuted
-                    font.family: Theme.fontMono
-                    font.pixelSize: Theme.sizeXs
-                }
-            }
-
-            Flickable {
-                visible: popover.networks.length > 0
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(224, networkListCol.implicitHeight)
-                contentWidth: width
-                contentHeight: networkListCol.implicitHeight
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-
-                Column {
-                    id: networkListCol
-                    width: parent.width
-                    spacing: Theme.itemGap
-
+                ColumnLayout {
+                    visible: popover.page === "Bluetooth"
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Label {
+                        Layout.margins: 6
+                        visible: !popover.adapter || !popover.adapter.enabled || !popover.devices.length
+                        text: !popover.adapter ? "Bluetooth unavailable" : !popover.adapter.enabled
+                            ? "Bluetooth is off" : "No paired devices"
+                        color: Theme.fgMuted
+                    }
                     Repeater {
-                        model: popover.networks
-
-                        Rectangle {
+                        model: ScriptModel { values: popover.adapter && popover.adapter.enabled ? popover.devices : [] }
+                        delegate: Action {
                             required property var modelData
-                            readonly property bool isSelected: popover.selectedSsid === modelData.ssid
-
-                            width: networkListCol.width
-                            height: Theme.rowHeight
-                            radius: Theme.radiusControl
-                            color: isSelected
-                                ? Theme.surfaceAlt
-                                : (rowArea.containsMouse ? Theme.surfaceHover : "transparent")
-
-                            Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                spacing: 6
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: modelData.ssid
-                                    elide: Text.ElideRight
-                                    color: Theme.fg
-                                    font.family: Theme.fontSans
-                                    font.pixelSize: Theme.sizeSm
-                                }
-
-                                Text {
-                                    visible: !!modelData.secured
-                                    text: popover.savedConnections[modelData.ssid] ? "saved" : "lock"
-                                    color: Theme.fgSubtle
-                                    font.family: Theme.fontMono
-                                    font.pixelSize: Theme.sizeXs
-                                }
-
-                                Text {
-                                    text: modelData.signal + "%"
-                                    color: Theme.fgMuted
-                                    font.family: Theme.fontMono
-                                    font.pixelSize: Theme.sizeXs
-                                }
-                            }
-
-                            MouseArea {
-                                id: rowArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                enabled: !popover.busy
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: popover.handleNetworkClick(modelData)
-                            }
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            glyph: modelData.connected ? "actions/check" : "hardware/bluetooth"
+                            text: modelData.name || modelData.address
+                            detail: !enabled ? "Updating…" : modelData.connected ? "Disconnect" : "Connect"
+                            enabled: modelData.state === BluetoothDeviceState.Connected || modelData.state === BluetoothDeviceState.Disconnected
+                            chosen: modelData.connected
+                            onClicked: modelData.connected = !modelData.connected
                         }
                     }
                 }

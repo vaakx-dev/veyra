@@ -424,6 +424,7 @@ class TestInstallerHelpers(unittest.TestCase):
             if line.strip()
         ]
         self.assertEqual(len(iso_pkgs), len(set(iso_pkgs)))
+        self.assertIn("ffmpeg", base_packages)
         for pkg in (
             *base_packages,
             "squashfs-tools",
@@ -1286,6 +1287,7 @@ class TestInstallerEndToEnd(unittest.TestCase):
             with (
                 mock.patch("installer.veyra_install._run_preflight_checks"),
                 mock.patch("installer.veyra_install._find_live_squashfs", return_value=sfs_path),
+                mock.patch("installer.offline._copy_host_pacman_keyring", return_value=True),
                 mock.patch("installer.veyra_install._ensure_mirrorlist") as mirror_mock,
                 mock.patch("installer.veyra_install._ensure_pacman_keyring") as keyring_mock,
                 mock.patch("installer.disk.subprocess.run", side_effect=fake_run),
@@ -1370,6 +1372,7 @@ class TestInstallerEndToEnd(unittest.TestCase):
             with (
                 mock.patch("installer.veyra_install._run_preflight_checks"),
                 mock.patch("installer.veyra_install._find_live_squashfs", return_value=sfs_path),
+                mock.patch("installer.offline._copy_host_pacman_keyring", return_value=True),
                 mock.patch("installer.offline._is_network_reachable", return_value=False),
                 mock.patch("installer.offline.LIVE_BOOTMNT_ROOT", bootmnt),
                 mock.patch("installer.disk.subprocess.run", side_effect=fake_run),

@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Wayland
 import Quickshell.Services.Pam
 import "../config"
+import "../ui" as Ui
 
 Scope {
     id: lockRoot
@@ -100,14 +101,9 @@ Scope {
                 }
             }
 
-            Rectangle {
-                anchors.fill: parent
-                color: Theme.scrim
-            }
-
             ColumnLayout {
                 anchors.centerIn: parent
-                width: 360
+                width: Math.min(340, parent.width - 32)
                 spacing: 20
 
                 ColumnLayout {
@@ -118,8 +114,8 @@ Scope {
                         Layout.alignment: Qt.AlignHCenter
                         text: lockRoot.currentTime
                         color: Theme.fg
-                        font.family: Theme.fontMono
-                        font.pixelSize: 48
+                        font.family: Theme.fontSans
+                        font.pixelSize: 52
                         font.weight: Font.Medium
                     }
 
@@ -134,10 +130,10 @@ Scope {
 
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: cardCol.implicitHeight + 48
+                    implicitHeight: cardCol.implicitHeight + 40
                     radius: Theme.radius
                     color: Theme.surface
-                    border.color: lockRoot.errorMessage.length > 0 ? Theme.danger : Theme.border
+                    border.color: Theme.hairline
                     border.width: Theme.borderWidth
 
                     Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
@@ -145,17 +141,19 @@ Scope {
                     ColumnLayout {
                         id: cardCol
                         anchors.fill: parent
-                        anchors.margins: 24
+                        anchors.margins: 20
                         spacing: 12
 
                         RowLayout {
                             Layout.fillWidth: true
 
                             Text {
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
                                 text: lockRoot.username
                                 color: Theme.fg
-                                font.family: Theme.fontMono
-                                font.pixelSize: Theme.sizeSm
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.sizeLg
                                 font.weight: Font.Medium
                             }
 
@@ -164,17 +162,17 @@ Scope {
                             Text {
                                 text: lockRoot.authenticating ? "Verifying..." : "Locked"
                                 color: Theme.fgMuted
-                                font.family: Theme.fontMono
+                                font.family: Theme.fontSans
                                 font.pixelSize: Theme.sizeXs
                             }
                         }
 
                         Rectangle {
                             Layout.fillWidth: true
-                            height: 36
+                            implicitHeight: 36
                             radius: Theme.radiusControl
-                            color: Theme.surfaceAlt
-                            border.color: passInput.activeFocus ? Theme.borderFocus : "transparent"
+                            color: "transparent"
+                            border.color: lockRoot.errorMessage.length ? Theme.danger : passInput.activeFocus ? Theme.fgMuted : Theme.hairline
                             border.width: Theme.borderWidth
 
                             Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
@@ -192,6 +190,8 @@ Scope {
 
                             TextInput {
                                 id: passInput
+                                Accessible.name: "Password"
+                                clip: true
                                 anchors.fill: parent
                                 anchors.leftMargin: 10
                                 anchors.rightMargin: 10
@@ -233,32 +233,11 @@ Scope {
                                 visible: lockRoot.errorMessage.length === 0
                             }
 
-                            Rectangle {
-                                implicitWidth: 84
-                                height: 32
-                                radius: Theme.radiusControl
-                                color: Theme.fg
-                                opacity: lockRoot.authenticating ? 0.5 : (unlockArea.containsMouse ? 0.88 : 1.0)
-
-                                Behavior on opacity { NumberAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "Unlock"
-                                    color: Theme.onAccent
-                                    font.family: Theme.fontSans
-                                    font.pixelSize: Theme.sizeSm
-                                    font.weight: Font.Medium
-                                }
-
-                                MouseArea {
-                                    id: unlockArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    enabled: !lockRoot.authenticating
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: lockRoot.submitPassword()
-                                }
+                            Ui.Button {
+                                variant: "primary"
+                                text: "Unlock"
+                                enabled: !lockRoot.authenticating
+                                onClicked: lockRoot.submitPassword()
                             }
                         }
                     }

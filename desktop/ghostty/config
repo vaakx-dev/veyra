@@ -33,4 +33,5 @@ palette = 14=8bc9c9
 palette = 15=f2f2f2
 
 config-file = ?~/.config/veyra/ghostty-theme
+config-file = ?~/.config/veyra/ghostty-appearance
 config-file = ?~/.config/veyra/ghostty.conf

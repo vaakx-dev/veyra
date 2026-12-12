@@ -17,19 +17,6 @@ Item {
         spacing: 8
 
         Text {
-            Layout.preferredWidth: 14
-            text: stepRow.status === "done"
-                ? "+"
-                : (stepRow.status === "error" ? "!" : (stepRow.status === "running" ? ">" : "."))
-            color: stepRow.status === "done"
-                ? Theme.success
-                : (stepRow.status === "error" ? Theme.danger : (stepRow.status === "running" ? Theme.fg : Theme.fgSubtle))
-            font.family: Theme.fontMono
-            font.pixelSize: Theme.sizeXs
-            font.weight: Font.Bold
-        }
-
-        Text {
             Layout.fillWidth: true
             text: stepRow.label
             color: stepRow.status === "pending" ? Theme.fgSubtle : Theme.fg
@@ -39,9 +26,9 @@ Item {
         }
 
         Text {
-            text: stepRow.status
+            text: stepRow.status === "pending" ? "" : stepRow.status
             color: stepRow.status === "error" ? Theme.danger : Theme.fgSubtle
-            font.family: Theme.fontMono
+            font.family: Theme.fontSans
             font.pixelSize: Theme.sizeXs
         }
     }

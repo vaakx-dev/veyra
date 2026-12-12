@@ -1,5 +1,6 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
-import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import "../config"
@@ -8,17 +9,14 @@ PanelWindow {
     id: launcher
 
     property bool open: false
-    property string query: ""
-    property int selectedIndex: 0
+    readonly property alias query: panel.query
     property var results: []
 
     function toggle() {
         open = !open
         if (open) {
-            query = ""
-            selectedIndex = 0
+            panel.start()
             refreshResults()
-            searchInput.forceActiveFocus()
         }
     }
 
@@ -67,49 +65,17 @@ PanelWindow {
 
         const out = []
         for (let i = 0; i < scored.length; i++) {
-            out.push(scored[i].entry)
+            const app = scored[i].entry
+            out.push({
+                application: app,
+                label: app.name || "Unnamed",
+                category: Config.launcherShowDescriptions ? (app.genericName || app.comment || "") : ""
+            })
         }
         results = out
-
-        if (results.length === 0) {
-            selectedIndex = 0
-        } else if (selectedIndex >= results.length) {
-            selectedIndex = 0
-        } else if (selectedIndex < 0) {
-            selectedIndex = 0
-        }
     }
 
-    function moveSelection(delta) {
-        if (results.length === 0) return
-        let next = (selectedIndex + delta) % results.length
-        if (next < 0) next += results.length
-        selectedIndex = next
-        resultsView.positionViewAtIndex(selectedIndex, ListView.Contain)
-    }
-
-    function launchEntry(entry) {
-        if (!entry) return
-        entry.execute()
-        close()
-    }
-
-    function launchSelected() {
-        if (results.length > 0 && selectedIndex >= 0 && selectedIndex < results.length) {
-            launchEntry(results[selectedIndex])
-            return
-        }
-        const cmd = query.trim()
-        if (cmd.length > 0) {
-            Quickshell.execDetached(["sh", "-c", cmd])
-            close()
-        }
-    }
-
-    onQueryChanged: {
-        selectedIndex = 0
-        refreshResults()
-    }
+    onQueryChanged: if (open) refreshResults()
 
     Connections {
         target: DesktopEntries.applications
@@ -120,7 +86,8 @@ PanelWindow {
 
     visible: open
     anchors { top: true; bottom: true; left: true; right: true }
-    color: "transparent"
+    color: Qt.alpha(Theme.scrim, 0.20)
+    WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     MouseArea {
@@ -128,170 +95,19 @@ PanelWindow {
         onClicked: launcher.close()
     }
 
-    Rectangle {
-        id: modal
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: parent.top
-        anchors.topMargin: 72
-        width: Math.max(520, Math.min(600, Config.launcherWidth))
-        implicitHeight: contentCol.implicitHeight + Theme.panelPadding * 2
-        radius: Theme.radius
-        color: Theme.surface
-        border.color: Theme.border
-        border.width: Theme.borderWidth
-        opacity: launcher.open ? 1 : 0
-        scale: launcher.open ? 1.0 : 0.98
-
-        Behavior on opacity { NumberAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-        Behavior on scale { NumberAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-        MouseArea {
-            anchors.fill: parent
-        }
-
-        ColumnLayout {
-            id: contentCol
-            anchors.fill: parent
-            anchors.margins: Theme.panelPadding
-            spacing: Theme.panelPadding
-
-            Rectangle {
-                Layout.fillWidth: true
-                height: 32
-                radius: Theme.radiusControl
-                color: Theme.surfaceAlt
-
-                Text {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "Search..."
-                    color: Theme.fgMuted
-                    font.family: Theme.fontSans
-                    font.pixelSize: Theme.fontSize
-                    visible: searchInput.text.length === 0
-                }
-
-                TextInput {
-                    id: searchInput
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    verticalAlignment: TextInput.AlignVCenter
-                    color: Theme.fg
-                    selectionColor: Theme.accent
-                    selectedTextColor: Theme.onAccent
-                    font.family: Theme.fontSans
-                    font.pixelSize: Theme.fontSize
-                    text: launcher.query
-                    onTextChanged: launcher.query = text
-                    onAccepted: launcher.launchSelected()
-
-                    Keys.onEscapePressed: launcher.close()
-                    Keys.onDownPressed: launcher.moveSelection(1)
-                    Keys.onUpPressed: launcher.moveSelection(-1)
-                    Keys.onTabPressed: function(event) {
-                        launcher.moveSelection(1)
-                        event.accepted = true
-                    }
-                    Keys.onBacktabPressed: function(event) {
-                        launcher.moveSelection(-1)
-                        event.accepted = true
-                    }
-                }
-            }
-
-            ListView {
-                id: resultsView
-                Layout.fillWidth: true
-                readonly property int visibleRows: Math.min(launcher.results.length, Config.launcherMaxResults)
-                Layout.preferredHeight: visibleRows > 0
-                    ? (visibleRows * Theme.rowHeight + Math.max(0, visibleRows - 1) * spacing)
-                    : 0
-                visible: launcher.results.length > 0
-                clip: true
-                spacing: Theme.itemGap
-                model: launcher.results
-                currentIndex: launcher.selectedIndex
-                boundsBehavior: Flickable.StopAtBounds
-
-                delegate: Rectangle {
-                    required property var modelData
-                    required property int index
-
-                    readonly property bool isSelected: index === launcher.selectedIndex
-                    readonly property string subtitle: modelData.comment || modelData.genericName || ""
-
-                    width: resultsView.width
-                    height: Theme.rowHeight
-                    radius: Theme.radiusControl
-                    color: isSelected
-                        ? Theme.surfaceAlt
-                        : (rowArea.containsMouse ? Theme.canvas : "transparent")
-
-                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
-                        spacing: Theme.gap
-
-                        Text {
-                            text: modelData.name || "Unnamed"
-                            color: Theme.fg
-                            font.family: Theme.fontSans
-                            font.pixelSize: Theme.fontSize
-                            font.weight: isSelected ? Font.Medium : Font.Normal
-                            elide: Text.ElideRight
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        Text {
-                            visible: Config.launcherShowDescriptions && subtitle.length > 0
-                            text: subtitle
-                            color: Theme.fgMuted
-                            font.family: Theme.fontSans
-                            font.pixelSize: Theme.sizeSm
-                            elide: Text.ElideRight
-                            Layout.maximumWidth: 240
-                        }
-                    }
-
-                    MouseArea {
-                        id: rowArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onEntered: launcher.selectedIndex = index
-                        onClicked: launcher.launchEntry(modelData)
-                    }
-                }
-            }
-
-            Rectangle {
-                visible: launcher.results.length === 0
-                Layout.fillWidth: true
-                height: Theme.rowHeight
-                radius: Theme.radiusControl
-                color: "transparent"
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    anchors.right: parent.right
-                    anchors.rightMargin: 10
-                    elide: Text.ElideRight
-                    text: launcher.query.trim().length > 0
-                        ? ("Run: " + launcher.query.trim())
-                        : "No results"
-                    color: Theme.fgMuted
-                    font.family: Theme.fontMono
-                    font.pixelSize: Theme.sizeSm
-                }
-            }
+    SearchPanel {
+        id: panel
+        preferredWidth: Config.launcherWidth
+        maxRows: Config.launcherMaxResults
+        entries: launcher.results
+        placeholder: "Search applications"
+        emptyAction: launcher.query.trim().length > 0
+        emptyText: emptyAction ? "Enter to run in shell · " + launcher.query.trim() : "No applications available"
+        onDismiss: launcher.close()
+        onActivate: entry => {
+            if (entry) entry.application.execute()
+            else if (emptyAction) Quickshell.execDetached(["sh", "-c", launcher.query.trim()])
+            launcher.close()
         }
     }
 }

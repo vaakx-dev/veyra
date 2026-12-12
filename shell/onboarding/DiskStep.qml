@@ -35,7 +35,7 @@ ColumnLayout {
         spacing: 12
 
         Text {
-            text: "Disk & Mode"
+            text: "Installation target"
             color: Theme.fg
             font.family: Theme.fontSans
             font.pixelSize: Theme.sizeLg
@@ -59,8 +59,8 @@ ColumnLayout {
         Layout.fillHeight: true
         visible: root.diskMode === "full-disk"
         radius: Theme.radiusControl
-        color: Theme.bg
-        border.color: Theme.border
+        color: "transparent"
+        border.color: Theme.hairline
         border.width: Theme.borderWidth
         clip: true
 
@@ -90,7 +90,7 @@ ColumnLayout {
                 width: diskList.width
                 height: 48
                 radius: Theme.radiusControl
-                color: selected ? Theme.surfaceAlt : (diskArea.containsMouse ? Theme.surface : "transparent")
+                color: selected ? Theme.selection : (diskArea.containsMouse ? Theme.highlight : "transparent")
                 border.color: selected ? Theme.borderFocus : "transparent"
                 border.width: Theme.borderWidth
 
@@ -196,8 +196,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: Theme.radiusControl
-                color: Theme.bg
-                border.color: Theme.border
+                color: "transparent"
+                border.color: Theme.hairline
                 border.width: Theme.borderWidth
                 clip: true
 
@@ -217,7 +217,7 @@ ColumnLayout {
                         width: efiList.width
                         height: 40
                         radius: Theme.radiusInner
-                        color: selected ? Theme.surfaceAlt : (efiArea.containsMouse ? Theme.surface : "transparent")
+                        color: selected ? Theme.selection : (efiArea.containsMouse ? Theme.highlight : "transparent")
                         border.color: selected ? Theme.borderFocus : "transparent"
                         border.width: Theme.borderWidth
 
@@ -280,8 +280,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: Theme.radiusControl
-                color: Theme.bg
-                border.color: Theme.border
+                color: "transparent"
+                border.color: Theme.hairline
                 border.width: Theme.borderWidth
                 clip: true
 
@@ -302,7 +302,7 @@ ColumnLayout {
                         width: rootPartList.width
                         height: 40
                         radius: Theme.radiusInner
-                        color: selected ? Theme.surfaceAlt : (rootArea.containsMouse && !conflict ? Theme.surface : "transparent")
+                        color: selected ? Theme.selection : (rootArea.containsMouse && !conflict ? Theme.highlight : "transparent")
                         border.color: selected ? Theme.borderFocus : "transparent"
                         border.width: Theme.borderWidth
                         opacity: conflict ? 0.35 : 1.0

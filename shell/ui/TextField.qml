@@ -14,8 +14,8 @@ Item {
     property bool hasError: errorText.length > 0
     property bool showHeader: label.length > 0 || secondaryLabel.length > 0
     property int fieldHeight: 34
-    property color fillColor: Theme.bg
-    property color idleBorderColor: Theme.border
+    property color fillColor: "transparent"
+    property color idleBorderColor: Theme.hairline
     property int fontSize: Theme.fontSize
     property int cornerRadius: Theme.radiusControl
     property bool inputEnabled: true
@@ -50,7 +50,7 @@ Item {
         id: layout
         anchors.left: parent.left
         anchors.right: parent.right
-        spacing: 4
+        spacing: 6
 
         RowLayout {
             visible: field.showHeader
@@ -60,9 +60,9 @@ Item {
 
             Text {
                 text: field.label
-                color: Theme.fgMuted
+                color: Theme.fg
                 font.family: Theme.fontSans
-                font.pixelSize: Theme.sizeXs
+                font.pixelSize: Theme.sizeSm
                 verticalAlignment: Text.AlignVCenter
             }
 
@@ -105,19 +105,20 @@ Item {
             color: field.fillColor
             border.color: field.hasError
                 ? Theme.danger
-                : (input.activeFocus ? Theme.borderFocus : field.idleBorderColor)
+                : (input.activeFocus ? Theme.fgMuted : field.idleBorderColor)
             border.width: Theme.borderWidth
 
             Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
             TextInput {
                 id: input
+                Accessible.name: field.label || field.placeholder
                 anchors.fill: parent
                 anchors.leftMargin: 10
                 anchors.rightMargin: 10
                 verticalAlignment: Text.AlignVCenter
                 color: Theme.fg
-                selectionColor: Theme.surfaceAlt
+                selectionColor: Theme.selection
                 selectedTextColor: Theme.fg
                 font.family: Theme.fontSans
                 font.pixelSize: field.fontSize

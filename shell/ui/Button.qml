@@ -25,37 +25,19 @@ Rectangle {
     border.width: Theme.borderWidth
     activeFocusOnTab: enabled && tabFocus
 
-    color: {
-        if (!enabled) {
-            return variant === "ghost" ? "transparent" : Theme.surfaceAlt
-        }
-        if (variant === "primary") {
-            return hovered ? "#ffffff" : Theme.fg
-        }
-        if (variant === "subtle") {
-            return hovered ? Theme.surfaceAlt : Theme.bg
-        }
-        if (variant === "ghost") {
-            return hovered ? Theme.surface : "transparent"
-        }
-        return hovered ? Theme.surfaceAlt : "transparent"
-    }
+    Accessible.role: Accessible.Button
+    Accessible.name: text
+    Accessible.onPressAction: if (enabled) clicked()
 
-    border.color: {
-        if (!enabled) {
-            return variant === "ghost" ? "transparent" : Theme.border
-        }
-        if (activeFocus) {
-            return Theme.borderFocus
-        }
-        if (variant === "primary") {
-            return "transparent"
-        }
-        if (variant === "ghost") {
-            return hovered ? Theme.border : "transparent"
-        }
-        return Theme.border
+    color: {
+        if (!enabled) return variant === "ghost" ? "transparent" : Theme.surfaceAlt
+        if (variant === "primary") return mouseArea.pressed ? Qt.tint(Theme.accent, "#30000000")
+            : hovered ? Qt.tint(Theme.accent, Qt.rgba(Theme.onAccent.r, Theme.onAccent.g, Theme.onAccent.b, 0.09)) : Theme.accent
+        if (mouseArea.pressed) return Theme.selection
+        if (hovered) return Theme.surfaceHover
+        return variant === "secondary" ? Theme.surfaceAlt : "transparent"
     }
+    border.color: activeFocus && enabled ? Theme.fgMuted : "transparent"
 
     Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
     Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
@@ -79,6 +61,9 @@ Rectangle {
     Text {
         id: labelText
         anchors.centerIn: parent
+        width: Math.min(implicitWidth, Math.max(0, control.width - 8))
+        elide: Text.ElideRight
+        textFormat: Text.PlainText
         text: control.text
         color: {
             if (!control.enabled) return Theme.fgSubtle

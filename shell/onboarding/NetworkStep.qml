@@ -46,15 +46,6 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 6
 
-                Rectangle {
-                    implicitWidth: 6
-                    implicitHeight: 6
-                    Layout.preferredWidth: 6
-                    Layout.preferredHeight: 6
-                    radius: 3
-                    color: root.networkOnline ? Theme.success : Theme.fgSubtle
-                }
-
                 Text {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
@@ -94,8 +85,8 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         radius: Theme.radiusControl
-        color: Theme.bg
-        border.color: Theme.border
+        color: "transparent"
+        border.color: Theme.hairline
         border.width: Theme.borderWidth
         clip: true
 
@@ -129,7 +120,7 @@ ColumnLayout {
                 width: wifiList.width
                 height: expanded ? 78 : 38
                 radius: Theme.radiusControl
-                color: expanded ? Theme.surfaceAlt : (wifiItemArea.containsMouse ? Theme.surface : "transparent")
+                color: expanded ? Theme.selection : (wifiItemArea.containsMouse ? Theme.highlight : "transparent")
                 border.color: expanded ? Theme.borderFocus : (isActive ? Theme.border : "transparent")
                 border.width: Theme.borderWidth
 
@@ -166,7 +157,7 @@ ColumnLayout {
                         }
 
                         Text {
-                            text: secured ? "LOCK" : "OPEN"
+                            text: secured ? "Secured" : "Open"
                             color: Theme.fgSubtle
                             font.family: Theme.fontMono
                             font.pixelSize: Theme.sizeXs

@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import "./config"
 import "./components"
 import "./services"
@@ -9,6 +10,33 @@ ShellRoot {
     id: root
 
     property bool barVisible: Config.barEnabled
+    property string lastReloadFailure: ""
+
+    Connections {
+        target: Quickshell
+        function onReloadCompleted() {
+            Quickshell.inhibitReloadPopup()
+            root.lastReloadFailure = ""
+        }
+        function onReloadFailed(errorString) {
+            Quickshell.inhibitReloadPopup()
+            if (root.lastReloadFailure === errorString) return
+            root.lastReloadFailure = errorString
+            notifications.push("Shell update failed", "Keeping the previous layout.\n" + errorString, "normal")
+            if (!bar.quiet) osd.show("Shell update failed · See notifications", "")
+        }
+    }
+
+    // A new keyboard surface replaces the previous one, including after IPC calls.
+    function activatePanel(panel) {
+        if (panel !== launcher && launcher.open) launcher.close()
+        if (panel !== commandPalette && commandPalette.opened) commandPalette.close()
+        if (panel !== keybindingsOverlay && keybindingsOverlay.opened) keybindingsOverlay.close()
+        if (panel !== spaceSwitcher) spaceSwitcher.open = false
+        if (panel !== wifiPopover && wifiPopover.open) wifiPopover.close()
+        if (panel !== settingsPanel) settingsPanel.open = false
+        if (panel !== notifications) notifications.opened = false
+    }
 
     function toggleBar() {
         barVisible = !barVisible
@@ -33,32 +61,80 @@ ShellRoot {
         id: sysStatus
     }
 
+    Variants {
+        model: Quickshell.screens
+
+        PanelWindow {
+            required property var modelData
+            screen: modelData
+            anchors { top: true; bottom: true; left: true; right: true }
+            exclusionMode: ExclusionMode.Ignore
+            WlrLayershell.layer: WlrLayer.Background
+            mask: Region {}
+            color: "transparent"
+
+            Image {
+                anchors.fill: parent
+                source: "wallpapers/windows-black.jpg"
+                fillMode: Image.PreserveAspectCrop
+            }
+        }
+    }
+
     Bar {
         id: bar
+        indicator: osd
+        unread: notifications.unread
+        onToggleNotifications: {
+            wifiPopover.close()
+            notifications.toggle()
+        }
         sysStatus: sysStatus
         visible: root.barVisible
         onToggleLauncher: launcher.toggle()
         onToggleSpaces: spaceSwitcher.toggle()
         onToggleSettings: settingsPanel.toggle()
-        onToggleWifi: wifiPopover.toggle()
+        onToggleWifi: {
+            notifications.opened = false
+            wifiPopover.toggle(true)
+        }
+        onTogglePower: {
+            notifications.opened = false
+            wifiPopover.togglePower()
+        }
+        onToggleQuick: {
+            notifications.opened = false
+            wifiPopover.toggle()
+        }
+        onControlError: function(message) { osd.show(message, "") }
         onTriggerLock: lockscreen.lock()
     }
 
     WifiPopover {
         id: wifiPopover
+        onOpenChanged: if (wifiPopover.open) root.activatePanel(wifiPopover)
+        controls: bar.controls
+        onToggleSettings: {
+            wifiPopover.close()
+            settingsPanel.show(false)
+        }
         sysStatus: sysStatus
     }
 
     Launcher {
         id: launcher
+        onOpenChanged: if (launcher.open) root.activatePanel(launcher)
     }
 
     CommandPalette {
         id: commandPalette
+        onOpenedChanged: if (commandPalette.opened) root.activatePanel(commandPalette)
+        onTriggerQuick: wifiPopover.openPopover()
+        onTriggerWelcome: settingsPanel.show(true)
         onTriggerLauncher: launcher.toggle()
         onTriggerKeys: keybindingsOverlay.open()
         onTriggerToggleBar: root.toggleBar()
-        onTriggerSettings: settingsPanel.toggle()
+        onTriggerSettings: settingsPanel.show(false)
         onTriggerSpaces: spaceSwitcher.toggle()
         onClearNotifications: notifications.clear()
         onTriggerLock: lockscreen.lock()
@@ -66,6 +142,7 @@ ShellRoot {
 
     KeybindingsOverlay {
         id: keybindingsOverlay
+        onOpenedChanged: if (keybindingsOverlay.opened) root.activatePanel(keybindingsOverlay)
         onTriggerLauncher: launcher.toggle()
         onTriggerPalette: commandPalette.toggle()
         onTriggerSettings: settingsPanel.toggle()
@@ -77,6 +154,9 @@ ShellRoot {
 
     Notifications {
         id: notifications
+        onOpenedChanged: if (notifications.opened) root.activatePanel(notifications)
+        quiet: bar.quiet
+        onToggleQuiet: bar.quiet = !bar.quiet
     }
 
     Osd {
@@ -86,10 +166,12 @@ ShellRoot {
 
     SettingsPanel {
         id: settingsPanel
+        onOpenChanged: if (settingsPanel.open) root.activatePanel(settingsPanel)
     }
 
     SpaceSwitcher {
         id: spaceSwitcher
+        onOpenChanged: if (spaceSwitcher.open) root.activatePanel(spaceSwitcher)
         onSpaceSelected: function(name) {
             bar.activeSpace = name
         }
@@ -106,6 +188,7 @@ ShellRoot {
 
     IpcHandler {
         target: "palette"
+        function clipboard(): void { commandPalette.open(true) }
         function toggle(): void { commandPalette.toggle() }
         function open(): void { commandPalette.open() }
         function close(): void { commandPalette.close() }
@@ -137,6 +220,7 @@ ShellRoot {
 
     IpcHandler {
         target: "notifications"
+        function toggle(): void { wifiPopover.close(); notifications.toggle() }
         function clear(): void { notifications.clear() }
         function push(title: string, body: string): void { notifications.push(title, body, "normal") }
     }
@@ -152,8 +236,16 @@ ShellRoot {
 
     IpcHandler {
         target: "wifi"
-        function toggle(): void { wifiPopover.toggle() }
-        function open(): void { wifiPopover.openPopover() }
+        function toggle(): void { notifications.opened = false; wifiPopover.toggle(true) }
+        function open(): void { notifications.opened = false; wifiPopover.openPopover(true) }
+        function close(): void { wifiPopover.close() }
+    }
+
+    IpcHandler {
+        target: "quick"
+        function battery(): void { notifications.opened = false; wifiPopover.togglePower() }
+        function toggle(): void { notifications.opened = false; wifiPopover.toggle() }
+        function open(): void { notifications.opened = false; wifiPopover.openPopover() }
         function close(): void { wifiPopover.close() }
     }
 

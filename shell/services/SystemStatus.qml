@@ -12,6 +12,7 @@ Scope {
     property bool _volumeMuted: false
     property bool _networkOnline: false
     property bool _networkKnown: false
+    property string networkType: ""
     property bool _hasBattery: false
     property int _batteryPercent: 0
     property bool _batteryCharging: false
@@ -182,6 +183,7 @@ Scope {
                 } else if (s.indexOf("NET:") === 0) {
                     const val = s.slice(4)
                     status._networkKnown = val.length > 0
+                    status.networkType = val
                     status._networkOnline = val.length > 0 && val !== "offline"
                 } else if (s.indexOf("BAT:") === 0) {
                     const rest = s.slice(4)

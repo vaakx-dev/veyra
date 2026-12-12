@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import ctypes
+import json
+import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from cli.agents import sync_agents_hub
@@ -87,11 +92,23 @@ def deploy_shell_dir(source: Path, target: Path, *, dry_run: bool) -> None:
                 backup.unlink()
         shutil.move(str(target), str(backup))
         print(f"Backed up {target} -> {backup}")
-    elif target.is_dir():
-        shutil.rmtree(target)
 
-    shutil.copytree(source, target)
-    atomic_write_text(marker, "managed-by-veyra\n")
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        staged = Path(tmp) / target.name
+        shutil.copytree(source, staged)
+        # Keep a development checkout's theme defaults and commands together.
+        if (staged / "config/Source.js").is_file():
+            root = json.dumps(str(source.resolve().parent))
+            atomic_write_text(staged / "config/Source.js", f".pragma library\nvar root = {root}\n")
+        atomic_write_text(staged / marker.name, "managed-by-veyra\n")
+        if target.exists():
+            renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+            at_fdcwd, rename_exchange = -100, 2
+            if renameat2(at_fdcwd, os.fsencode(staged), at_fdcwd, os.fsencode(target), rename_exchange):
+                error = ctypes.get_errno()
+                raise OSError(error, os.strerror(error), target)
+        else:
+            staged.rename(target)
     print(f"Deployed {target}")
 
 
@@ -173,6 +190,31 @@ def cmd_update(args: list[str]) -> int:
     return 0
 
 
+def check_quickshell_qt() -> None:
+    binary = shutil.which("qs") or shutil.which("quickshell")
+    if not binary:
+        return
+    try:
+        result = subprocess.run(
+            [binary, "-v", "--version"], capture_output=True, text=True,
+            errors="replace", timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        print("  [warn] Could not query Quickshell's Qt version")
+        return
+    match = re.search(r"^Qt:\s*([\d.]+)\s+\(built against ([\d.]+)\)",
+                      result.stdout + "\n" + result.stderr, re.MULTILINE)
+    if result.returncode or not match:
+        print("  [warn] Could not determine Quickshell's Qt version")
+        return
+    runtime, built = match.groups()
+    if runtime == built:
+        print(f"  [ok]   Quickshell matches Qt {runtime}")
+    else:
+        print(f"  [warn] Quickshell built against Qt {built}, running Qt {runtime}. "
+              "Update or rebuild Quickshell.")
+
+
 def cmd_doctor(args: list[str]) -> int:
     if args:
         print("Usage: veyra doctor", file=sys.stderr)
@@ -243,5 +285,6 @@ def cmd_doctor(args: list[str]) -> int:
         tag = "[ok]  " if found else "[miss]"
         suffix = f" ({found})" if found else ""
         print(f"  {tag} {binary}{suffix}")
+    check_quickshell_qt()
 
     return 0 if ok else 1

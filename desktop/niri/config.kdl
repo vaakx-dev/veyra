@@ -16,6 +16,12 @@ input {
     focus-follows-mouse max-scroll-amount="0%"
 }
 
+// Keep four desks available even before their first window opens.
+workspace "Desk 1"
+workspace "Desk 2"
+workspace "Desk 3"
+workspace "Desk 4"
+
 layout {
     gaps 8
     background-color "#09090b"
@@ -79,7 +85,11 @@ binds {
     Mod+F { fullscreen-window; }
     Mod+Alt+F { maximize-column; }
     Mod+R { switch-preset-column-width; }
-    Mod+C { center-column; }
+    Mod+Shift+C { center-column; }
+    Mod+X repeat=false hotkey-overlay-title="Cut" { spawn-sh "sh \"${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/veyra/services/clipboard.sh\" x"; }
+    Mod+Ctrl+V repeat=false { spawn "qs" "-c" "veyra" "ipc" "call" "palette" "clipboard"; }
+    Mod+C repeat=false hotkey-overlay-title="Copy" { spawn-sh "sh \"${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/veyra/services/clipboard.sh\" c"; }
+    Mod+V repeat=false hotkey-overlay-title="Paste" { spawn-sh "sh \"${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/veyra/services/clipboard.sh\" v"; }
     Mod+O { toggle-overview; }
 
     Mod+Left { focus-column-left; }
@@ -139,4 +149,5 @@ binds {
 }
 
 include optional=true "~/.config/veyra/niri-theme.kdl"
+include optional=true "~/.config/veyra/niri-appearance.kdl"
 include optional=true "~/.config/veyra/niri.kdl"

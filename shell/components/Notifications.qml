@@ -1,363 +1,307 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Services.Notifications
+import Quickshell.Wayland
+import QtQuick.Controls.Basic as Controls
 import "../config"
+import "../ui" as Ui
 
 PanelWindow {
     id: notifications
 
-    property var toasts: []
+    property bool opened: false
+    property bool quiet: false
     property int nextUid: 1
-    property double nowMs: Date.now()
+    property var entries: []
+    readonly property bool unread: entries.some(entry => entry.unread)
+    readonly property var urgent: entries.filter(entry => entry.critical && entry.unread).slice(0, 1)
+    readonly property bool anchorTop: Config.barPosition !== "bottom"
+    signal toggleQuiet()
 
-    readonly property bool anchorTop: Config.notificationPosition.indexOf("bottom") === -1
-    readonly property bool anchorRight: Config.notificationPosition.indexOf("left") === -1
-
-    function normalizeUrgency(u) {
-        if (u === NotificationUrgency.Critical || u === "critical" || u === 2) return "critical"
-        if (u === NotificationUrgency.Low || u === "low" || u === 0) return "low"
-        return "normal"
-    }
-
-    function computeDurationMs(urgency, requestedSec) {
-        if (urgency === "critical") return 0
-        if (requestedSec !== undefined && requestedSec !== null && requestedSec > 0) {
-            return Math.round(requestedSec * 1000)
+    component CloseButton: Controls.Button {
+        id: control
+        implicitWidth: 26
+        implicitHeight: 26
+        padding: 5
+        hoverEnabled: true
+        Accessible.name: "Dismiss"
+        contentItem: UiIcon { name: "actions/close"; color: control.hovered ? Theme.fg : Theme.fgMuted }
+        background: Rectangle {
+            color: control.hovered ? Theme.highlight : "transparent"
+            border.color: control.visualFocus ? Theme.fgMuted : "transparent"
+            radius: Theme.radiusControl
         }
-        return Config.notificationTimeoutMs
     }
 
-    function push(title, body, urgency) {
-        const urg = normalizeUrgency(urgency)
-        const now = Date.now()
-        const dur = computeDurationMs(urg, -1)
+    function toggle() {
+        opened = !opened
+        if (opened) {
+            entries = entries.map(entry => Object.assign({}, entry, { unread: false }))
+            scroll.contentY = 0
+        }
+    }
+
+    function push(title, body, urgency, source) {
         const entry = {
             uid: nextUid++,
+            unread: !opened,
+            critical: urgency === NotificationUrgency.Critical || urgency === "critical",
             summary: title || "Notification",
             body: body || "",
-            appName: "Veyra",
-            urgency: urg,
-            actions: [],
-            notification: null,
-            createdAt: now,
-            durationMs: dur,
-            expiresAt: dur > 0 ? (now + dur) : 0
+            appName: source ? source.appName : "Veyra",
+            actions: source ? source.actions : [],
+            notification: source || null
         }
-        nowMs = now
-        const next = [entry].concat(toasts)
-        while (next.length > Math.max(1, Config.notificationMaxVisible)) {
-            const removed = next.pop()
-            if (removed && removed.notification) {
-                removed.notification.dismiss()
-            }
+        if (source) {
+            source.tracked = true
+            source.closed.connect(function() { notifications.removeEntry(entry.uid) })
         }
-        toasts = next
+        entries = [entry].concat(entries)
+        if (entries.length > 50) dismiss(entries[entries.length - 1].uid)
     }
 
-    function addServerNotification(n) {
-        if (!n) return
-        n.tracked = true
-        const urg = normalizeUrgency(n.urgency)
-        const uid = nextUid++
-        const now = Date.now()
-        const dur = computeDurationMs(urg, n.expireTimeout)
-        const entry = {
-            uid: uid,
-            summary: n.summary || n.appName || "Notification",
-            body: n.body || "",
-            appName: n.appName || "",
-            urgency: urg,
-            actions: n.actions ? n.actions : [],
-            notification: n,
-            createdAt: now,
-            durationMs: dur,
-            expiresAt: dur > 0 ? (now + dur) : 0
-        }
-
-        n.closed.connect(function() {
-            notifications.removeByUid(uid, false)
-        })
-
-        nowMs = now
-        const next = [entry].concat(toasts)
-        while (next.length > Math.max(1, Config.notificationMaxVisible)) {
-            const removed = next.pop()
-            if (removed && removed.notification) {
-                removed.notification.dismiss()
-            }
-        }
-        toasts = next
+    function removeEntry(uid) {
+        if (entries.some(entry => entry.uid === uid))
+            entries = entries.filter(entry => entry.uid !== uid)
     }
 
-    function removeByUid(uid, shouldDismiss) {
-        const next = []
-        for (let i = 0; i < toasts.length; i++) {
-            const item = toasts[i]
-            if (item.uid === uid) {
-                if (shouldDismiss && item.notification) {
-                    item.notification.dismiss()
-                }
-            } else {
-                next.push(item)
-            }
-        }
-        toasts = next
-    }
-
-    function dismissToast(uid) {
-        removeByUid(uid, true)
+    function dismiss(uid) {
+        const item = entries.find(entry => entry.uid === uid)
+        removeEntry(uid)
+        if (item && item.notification) item.notification.dismiss()
     }
 
     function clear() {
-        const current = toasts.slice()
-        toasts = []
-        for (let i = 0; i < current.length; i++) {
-            if (current[i].notification) {
-                current[i].notification.dismiss()
-            }
+        const previous = entries
+        entries = []
+        for (const entry of previous) {
+            if (entry.notification) entry.notification.dismiss()
         }
     }
 
     NotificationServer {
-        id: server
         keepOnReload: false
         actionsSupported: true
         bodySupported: true
         bodyMarkupSupported: false
         imageSupported: false
         persistenceSupported: false
-
-        onNotification: function(notification) {
-            notifications.addServerNotification(notification)
+        onNotification: function(n) {
+            notifications.push(n.summary || n.appName, n.body, n.urgency, n)
         }
     }
 
-    Timer {
-        id: expireSweep
-        interval: 100
-        running: notifications.toasts.length > 0
-        repeat: true
-        onTriggered: {
-            const now = Date.now()
-            notifications.nowMs = now
-            const expired = []
-            for (let i = 0; i < notifications.toasts.length; i++) {
-                const item = notifications.toasts[i]
-                if (item.expiresAt > 0 && now >= item.expiresAt) {
-                    expired.push(item.uid)
-                }
-            }
-            for (let j = 0; j < expired.length; j++) {
-                notifications.dismissToast(expired[j])
-            }
-        }
-    }
-
-    visible: toasts.length > 0
+    visible: opened || (!quiet && urgent.length > 0)
     anchors {
-        top: anchorTop
-        bottom: !anchorTop
-        right: anchorRight
-        left: !anchorRight
+        top: true
+        bottom: true
+        right: true
     }
     margins {
-        top: anchorTop ? ((Config.barPosition !== "bottom" ? Config.barHeight : 0) + 8) : 0
-        bottom: !anchorTop ? ((Config.barPosition === "bottom" ? Config.barHeight : 0) + 8) : 0
-        right: anchorRight ? 8 : 0
-        left: !anchorRight ? 8 : 0
+        top: anchorTop ? Config.barHeight + 8 : 0
+        bottom: anchorTop ? 0 : Config.barHeight + 8
+        right: 8
     }
-    implicitWidth: Config.notificationWidth
-    implicitHeight: stack.implicitHeight
+    exclusionMode: ExclusionMode.Ignore
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.keyboardFocus: opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    implicitWidth: Math.min(Config.notificationWidth, screen.width - 16)
+    mask: Region { item: surface }
     color: "transparent"
 
+    Rectangle {
+        id: surface
+        width: parent.width
+        height: layout.implicitHeight + 20
+        y: notifications.anchorTop ? 0 : parent.height - height
+        color: Theme.surface
+        border.color: Theme.hairline
+        radius: Theme.radius
+    }
+
     ColumnLayout {
-        id: stack
-        anchors.fill: parent
-        spacing: 6
+        id: layout
+        focus: true
+        Keys.onEscapePressed: notifications.opened = false
+        anchors.fill: surface
+        anchors.margins: 10
+        spacing: 8
+        RowLayout {
+            visible: notifications.opened
+            Layout.fillWidth: true
+            Text {
+                text: "Notifications"
+                font.family: Theme.fontSans
+                font.pixelSize: Theme.sizeLg
+                font.weight: Font.DemiBold
+                color: Theme.fg
+                Layout.fillWidth: true
+            }
+            Ui.Button {
+                variant: "ghost"
+                text: "Clear all"
+                compact: true
+                enabled: notifications.entries.length > 0
+                onClicked: notifications.clear()
+            }
+            CloseButton { onClicked: notifications.opened = false }
+        }
 
         RowLayout {
-            visible: notifications.toasts.length > 1
+            visible: notifications.opened
             Layout.fillWidth: true
-
-            Item { Layout.fillWidth: true }
-
-            Rectangle {
-                implicitWidth: clearAllLabel.implicitWidth + 14
-                height: 22
-                radius: Theme.radiusControl
-                color: clearAllArea.containsMouse ? Theme.surfaceAlt : Theme.surface
-                border.color: Theme.border
-                border.width: Theme.borderWidth
-
-                Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                Text {
-                    id: clearAllLabel
-                    anchors.centerIn: parent
-                    text: "Clear all"
-                    color: clearAllArea.containsMouse ? Theme.fg : Theme.fgMuted
-                    font.family: Theme.fontSans
-                    font.pixelSize: Theme.sizeXs
-                }
-
-                MouseArea {
-                    id: clearAllArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: notifications.clear()
+            Text {
+                text: "Do not disturb"
+                color: Theme.fg
+                font.family: Theme.fontSans
+                font.pixelSize: Theme.sizeSm
+                Layout.fillWidth: true
+            }
+            Controls.Switch {
+                id: quietToggle
+                Accessible.name: "Do not disturb"
+                checked: notifications.quiet
+                onClicked: notifications.toggleQuiet()
+                indicator: Rectangle {
+                    implicitWidth: 34
+                    implicitHeight: 20
+                    x: quietToggle.leftPadding
+                    y: (quietToggle.height - height) / 2
+                    radius: 10
+                    color: quietToggle.checked ? Theme.accent : Theme.surfaceHover
+                    border.color: quietToggle.visualFocus ? Theme.fgMuted : "transparent"
+                    Rectangle {
+                        x: quietToggle.checked ? 17 : 3
+                        y: 3
+                        width: 14
+                        height: 14
+                        radius: 7
+                        color: quietToggle.checked ? Theme.onAccent : Theme.fgMuted
+                        Behavior on x { NumberAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+                    }
                 }
             }
         }
 
-        Repeater {
-            model: notifications.toasts
+        Text {
+            visible: notifications.opened && !notifications.entries.length
+            text: "No notifications"
+            color: Theme.fgMuted
+            font.family: Theme.fontSans
+            font.pixelSize: Theme.sizeSm
+            Layout.alignment: Qt.AlignHCenter
+            Layout.margins: 16
+        }
 
-            Rectangle {
-                id: card
-                required property var modelData
+        Flickable {
+            id: scroll
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(360, notifications.screen.height - 160, list.implicitHeight)
+            contentHeight: list.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            visible: (notifications.opened ? notifications.entries : notifications.urgent).length > 0
+            Column {
+                id: list
+                width: Math.max(1, notifications.width - 20)
+                spacing: Theme.itemGap
+                move: Transition {
+                    NumberAnimation { property: "y"; duration: Theme.motionMs; easing.type: Easing.OutCubic }
+                }
+                Repeater {
+                    model: ScriptModel {
+                        values: notifications.opened ? notifications.entries : notifications.urgent
+                    }
+                    Rectangle {
+                        id: card
+                        required property var modelData
 
-                readonly property bool isCritical: modelData.urgency === "critical"
-                readonly property real remainingRatio: (modelData.durationMs > 0 && modelData.expiresAt > 0)
-                    ? Math.max(0, Math.min(1, (modelData.expiresAt - notifications.nowMs) / modelData.durationMs))
-                    : 0
-
-                Layout.fillWidth: true
-                implicitHeight: toastCol.implicitHeight + 20 + (modelData.durationMs > 0 ? 4 : 0)
-                radius: Theme.radius
-                color: Theme.surface
-                border.color: card.isCritical ? Theme.fg : Theme.border
-                border.width: Theme.borderWidth
-                clip: true
-
-                ColumnLayout {
-                    id: toastCol
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 10
-                    spacing: 4
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Theme.gap
-
-                        Text {
-                            text: modelData.appName ? modelData.appName : (card.isCritical ? "Alert" : "System")
-                            color: Theme.fgMuted
-                            font.family: Theme.fontMono
-                            font.pixelSize: Theme.sizeXs
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-
+                        readonly property bool isCritical: modelData.critical
+                        width: list.width
+                        implicitHeight: toastCol.implicitHeight + 20
+                        radius: Theme.radiusControl
+                        color: "transparent"
                         Rectangle {
-                            width: 18
-                            height: 18
-                            radius: Theme.radiusInner
-                            color: dismissArea.containsMouse ? Theme.surfaceAlt : "transparent"
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: "×"
-                                color: dismissArea.containsMouse ? Theme.fg : Theme.fgMuted
-                                font.family: Theme.fontSans
-                                font.pixelSize: Theme.sizeSm
-                            }
-
-                            MouseArea {
-                                id: dismissArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: notifications.dismissToast(modelData.uid)
-                            }
+                            anchors.top: parent.top
+                            width: parent.width
+                            height: 1
+                            color: Theme.hairline
+                            visible: notifications.opened
                         }
-                    }
+                        clip: true
 
-                    Text {
-                        text: modelData.summary
-                        color: Theme.fg
-                        font.family: Theme.fontSans
-                        font.pixelSize: Theme.fontSize
-                        font.weight: Font.Medium
-                        wrapMode: Text.WordWrap
-                        Layout.fillWidth: true
-                    }
+                        ColumnLayout {
+                            id: toastCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 10
+                            spacing: 4
 
-                    Text {
-                        visible: modelData.body && modelData.body.length > 0
-                        text: modelData.body
-                        color: Theme.fgMuted
-                        font.family: Theme.fontSans
-                        font.pixelSize: Theme.sizeSm
-                        wrapMode: Text.WordWrap
-                        Layout.fillWidth: true
-                    }
-
-                    Flow {
-                        visible: modelData.actions && modelData.actions.length > 0
-                        Layout.fillWidth: true
-                        Layout.topMargin: 2
-                        spacing: 4
-
-                        Repeater {
-                            model: modelData.actions || []
-
-                            Rectangle {
-                                required property var modelData
-                                implicitWidth: actionText.implicitWidth + 14
-                                height: 22
-                                radius: Theme.radiusInner
-                                color: actionArea.containsMouse ? Theme.fg : Theme.surfaceAlt
-
-                                Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.gap
 
                                 Text {
-                                    id: actionText
-                                    anchors.centerIn: parent
-                                    text: modelData.text || modelData.identifier || "Action"
-                                    color: actionArea.containsMouse ? Theme.onAccent : Theme.fg
+                                    textFormat: Text.PlainText
+                                    text: (card.isCritical ? "Urgent · " : "") + (card.modelData.appName || "System")
+                                    color: card.isCritical ? Theme.warning : Theme.fgMuted
                                     font.family: Theme.fontSans
                                     font.pixelSize: Theme.sizeXs
-                                    font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
                                 }
 
-                                MouseArea {
-                                    id: actionArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        if (modelData && modelData.invoke) {
-                                            modelData.invoke()
+                                CloseButton { onClicked: notifications.dismiss(card.modelData.uid) }
+                            }
+
+                            Text {
+                                text: card.modelData.summary
+                                textFormat: Text.PlainText
+                                color: Theme.fg
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.fontSize
+                                font.weight: Font.Medium
+                                wrapMode: Text.Wrap
+                                Layout.fillWidth: true
+                            }
+
+                            Text {
+                                visible: card.modelData.body.length > 0
+                                text: card.modelData.body
+                                textFormat: Text.PlainText
+                                color: Theme.fgMuted
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.sizeSm
+                                wrapMode: Text.Wrap
+                                Layout.fillWidth: true
+                            }
+
+                            Flow {
+                                visible: card.modelData.actions.length > 0
+                                Layout.fillWidth: true
+                                Layout.topMargin: 2
+                                spacing: 4
+
+                                Repeater {
+                                    model: card.modelData.actions || []
+
+                                    Ui.Button {
+                                        required property var modelData
+                                        text: modelData.text || modelData.identifier || "Action"
+                                        width: Math.min(implicitWidth, card.width - 20)
+                                        compact: true
+                                        onClicked: {
+                                            const uid = card.modelData.uid
+                                            if (modelData.invoke) modelData.invoke()
+                                            notifications.dismiss(uid)
                                         }
-                                        notifications.dismissToast(card.modelData.uid)
                                     }
                                 }
                             }
                         }
-                    }
-                }
-
-                Rectangle {
-                    visible: modelData.durationMs > 0
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 2
-                    color: Theme.surfaceAlt
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        width: Math.max(0, Math.min(parent.width, parent.width * card.remainingRatio))
-                        color: Theme.fg
-                        opacity: 0.7
-
-                        Behavior on width { NumberAnimation { duration: 100; easing.type: Easing.Linear } }
                     }
                 }
             }

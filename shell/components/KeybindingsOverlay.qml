@@ -1,9 +1,7 @@
 import QtQuick
-import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import "../config"
-import "../ui" as Ui
 
 PanelWindow {
     id: overlay
@@ -17,12 +15,8 @@ PanelWindow {
     signal triggerLock()
 
     property bool opened: false
-    property string query: ""
-    property int selectedIndex: 0
+    readonly property alias query: panel.query
     property var filtered: []
-
-    readonly property int maxVisibleRows: 12
-    readonly property int itemHeight: Math.max(30, Theme.rowHeight + 2)
 
     readonly property var shortcuts: [
         {
@@ -58,6 +52,19 @@ PanelWindow {
             keys: "Super+Enter",
             keywords: "ghostty shell console tty",
             cmd: ["ghostty"]
+        },
+        {
+            category: "Core",
+            label: "Copy / Cut / Paste",
+            keys: "Super+C / X / V",
+            keywords: "clipboard terminal selection"
+        },
+        {
+            category: "Core",
+            label: "Clipboard History",
+            keys: "Super+Ctrl+V",
+            keywords: "clipboard search paste",
+            cmd: ["qs", "-c", "veyra", "ipc", "call", "palette", "clipboard"]
         },
         {
             category: "Core",
@@ -97,7 +104,7 @@ PanelWindow {
         {
             category: "Windows",
             label: "Center Column",
-            keys: "Super+C",
+            keys: "Super+Shift+C",
             keywords: "align middle focus",
             cmd: ["niri", "msg", "action", "center-column"]
         },
@@ -232,6 +239,7 @@ PanelWindow {
         {
             category: "System",
             label: "Quit Niri Session",
+            confirm: "End this session?",
             keys: "Super+Shift+E",
             keywords: "logout exit compositor session",
             cmd: ["niri", "msg", "action", "quit"]
@@ -240,10 +248,8 @@ PanelWindow {
 
     function open() {
         opened = true
-        query = ""
-        selectedIndex = 0
         refreshFiltered()
-        searchInput.forceActiveFocus()
+        panel.start()
     }
 
     function close() {
@@ -299,18 +305,6 @@ PanelWindow {
             out.push(scored[i].item)
         }
         filtered = out
-
-        if (filtered.length === 0 || selectedIndex >= filtered.length || selectedIndex < 0) {
-            selectedIndex = 0
-        }
-    }
-
-    function moveSelection(delta) {
-        if (filtered.length === 0) return
-        let next = (selectedIndex + delta) % filtered.length
-        if (next < 0) next += filtered.length
-        selectedIndex = next
-        resultsView.positionViewAtIndex(selectedIndex, ListView.Contain)
     }
 
     function executeItem(item) {
@@ -353,24 +347,13 @@ PanelWindow {
         }
     }
 
-    function executeSelected() {
-        if (filtered.length > 0 && selectedIndex >= 0 && selectedIndex < filtered.length) {
-            executeItem(filtered[selectedIndex])
-        } else {
-            close()
-        }
-    }
-
-    onQueryChanged: {
-        selectedIndex = 0
-        refreshFiltered()
-    }
+    onQueryChanged: if (opened) refreshFiltered()
 
     Component.onCompleted: refreshFiltered()
 
     visible: opened
     anchors { top: true; bottom: true; left: true; right: true }
-    color: "transparent"
+    color: Qt.alpha(Theme.scrim, 0.20)
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
@@ -379,212 +362,17 @@ PanelWindow {
         onClicked: overlay.close()
     }
 
-    Rectangle {
-        id: modal
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: parent.top
-        anchors.topMargin: 64
-        width: 640
-        implicitHeight: contentCol.implicitHeight + Theme.panelPadding * 2
-        radius: Theme.radius
-        color: Theme.surface
-        border.color: Theme.border
-        border.width: Theme.borderWidth
-        opacity: overlay.opened ? 1 : 0
-        scale: overlay.opened ? 1.0 : 0.98
-
-        Behavior on opacity { NumberAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-        Behavior on scale { NumberAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-        MouseArea {
-            anchors.fill: parent
+    SearchPanel {
+        id: panel
+        entries: overlay.filtered
+        preferredWidth: 720
+        maxRows: 12
+        showCount: true
+        placeholder: "Search shortcuts, actions or keys"
+        emptyText: "No matching shortcuts"
+        onActivate: entry => {
+            if (entry.action || entry.cmd) overlay.executeItem(entry)
         }
-
-        ColumnLayout {
-            id: contentCol
-            anchors.fill: parent
-            anchors.margins: Theme.panelPadding
-            spacing: Theme.panelPadding
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 34
-                radius: Theme.radiusControl
-                color: Theme.surfaceAlt
-                border.color: searchInput.activeFocus ? Theme.borderFocus : Theme.border
-                border.width: Theme.borderWidth
-
-                Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 6
-                    spacing: 8
-
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-
-                        Text {
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Search hotkeys, categories, or keys..."
-                            color: Theme.fgMuted
-                            font.family: Theme.fontSans
-                            font.pixelSize: Theme.fontSize
-                            visible: searchInput.text.length === 0
-                        }
-
-                        TextInput {
-                            id: searchInput
-                            anchors.fill: parent
-                            verticalAlignment: TextInput.AlignVCenter
-                            color: Theme.fg
-                            selectionColor: Theme.accent
-                            selectedTextColor: Theme.onAccent
-                            font.family: Theme.fontSans
-                            font.pixelSize: Theme.fontSize
-                            clip: true
-                            text: overlay.query
-                            onTextChanged: overlay.query = text
-                            onAccepted: overlay.executeSelected()
-
-                            Keys.onEscapePressed: overlay.close()
-                            Keys.onDownPressed: overlay.moveSelection(1)
-                            Keys.onUpPressed: overlay.moveSelection(-1)
-                            Keys.onTabPressed: function(event) {
-                                overlay.moveSelection(1)
-                                event.accepted = true
-                            }
-                            Keys.onBacktabPressed: function(event) {
-                                overlay.moveSelection(-1)
-                                event.accepted = true
-                            }
-                            Keys.onPressed: function(event) {
-                                if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_N) {
-                                    overlay.moveSelection(1)
-                                    event.accepted = true
-                                } else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_P) {
-                                    overlay.moveSelection(-1)
-                                    event.accepted = true
-                                }
-                            }
-                        }
-                    }
-
-                    Ui.Badge {
-                        text: String(overlay.filtered.length)
-                        badgeHeight: 20
-                        horizontalPad: 10
-                        fillColor: Theme.surface
-                        textColor: Theme.fgMuted
-                    }
-
-                    Ui.Badge {
-                        text: "Esc"
-                        badgeHeight: 20
-                        horizontalPad: 10
-                        fillColor: Theme.surface
-                        textColor: Theme.fgSubtle
-                    }
-                }
-            }
-
-            ListView {
-                id: resultsView
-                Layout.fillWidth: true
-                readonly property int visibleRows: Math.min(overlay.filtered.length, overlay.maxVisibleRows)
-                Layout.preferredHeight: visibleRows > 0
-                    ? (visibleRows * overlay.itemHeight + Math.max(0, visibleRows - 1) * spacing)
-                    : 0
-                visible: overlay.filtered.length > 0
-                clip: true
-                spacing: Theme.itemGap
-                model: overlay.filtered
-                currentIndex: overlay.selectedIndex
-                boundsBehavior: Flickable.StopAtBounds
-
-                delegate: Rectangle {
-                    required property var modelData
-                    required property int index
-
-                    readonly property bool isSelected: index === overlay.selectedIndex
-
-                    width: resultsView.width
-                    height: overlay.itemHeight
-                    radius: Theme.radiusControl
-                    color: isSelected
-                        ? Theme.surfaceAlt
-                        : (rowArea.containsMouse ? Theme.canvas : "transparent")
-
-                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 8
-                        spacing: Theme.gap
-
-                        Text {
-                            text: modelData.category || ""
-                            color: Theme.fgSubtle
-                            font.family: Theme.fontMono
-                            font.pixelSize: Theme.sizeXs
-                            Layout.preferredWidth: 108
-                            elide: Text.ElideRight
-                        }
-
-                        Text {
-                            text: modelData.label || ""
-                            color: Theme.fg
-                            font.family: Theme.fontSans
-                            font.pixelSize: Theme.fontSize
-                            font.weight: isSelected ? Font.Medium : Font.Normal
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-
-                        Ui.Badge {
-                            text: modelData.keys || ""
-                            badgeHeight: 20
-                            horizontalPad: 10
-                            fillColor: isSelected ? Theme.surface : Theme.surfaceAlt
-                            textColor: isSelected ? Theme.fg : Theme.fgMuted
-                        }
-                    }
-
-                    MouseArea {
-                        id: rowArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onEntered: overlay.selectedIndex = index
-                        onClicked: overlay.executeItem(modelData)
-                    }
-                }
-            }
-
-            Rectangle {
-                visible: overlay.filtered.length === 0
-                Layout.fillWidth: true
-                Layout.preferredHeight: overlay.itemHeight
-                radius: Theme.radiusControl
-                color: "transparent"
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    anchors.right: parent.right
-                    anchors.rightMargin: 10
-                    elide: Text.ElideRight
-                    text: "No matching hotkeys"
-                    color: Theme.fgMuted
-                    font.family: Theme.fontSans
-                    font.pixelSize: Theme.sizeSm
-                }
-            }
-        }
+        onDismiss: overlay.close()
     }
 }

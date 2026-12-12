@@ -7,9 +7,11 @@ Item {
     visible: false
 
     property string statusText: ""
+    signal saved()
 
     readonly property var presets: [
         { id: "monochrome-dark", label: "Dark" },
+        { id: "veyra-dim", label: "Dim" },
         { id: "monochrome-light", label: "Light" },
         { id: "slate", label: "Slate" },
         { id: "warm-mono", label: "Warm" }
@@ -17,8 +19,8 @@ Item {
 
     readonly property var layoutPresets: [
         { id: "compact", label: "Compact", barHeight: 28, gap: 4, radiusControl: 4, fontSize: 12 },
-        { id: "balanced", label: "Balanced", barHeight: 30, gap: 8, radiusControl: 6, fontSize: 13 },
-        { id: "spacious", label: "Spacious", barHeight: 40, gap: 12, radiusControl: 8, fontSize: 14 }
+        { id: "balanced", label: "Balanced", barHeight: 30, gap: 8, radiusControl: 4, fontSize: 14 },
+        { id: "spacious", label: "Spacious", barHeight: 40, gap: 12, radiusControl: 4, fontSize: 15 }
     ]
 
     readonly property var barPositions: [
@@ -52,49 +54,56 @@ Item {
         statusClearTimer.restart()
     }
 
-    function shellQuote(arg) {
-        return "'" + String(arg).replace(/'/g, "'\\''") + "'"
+    // Serialize batches so a second click cannot interrupt a multi-key change.
+    property var batches: []
+
+    function runVeyra(commands) {
+        batches.push(commands)
+        if (batches.length === 1) runNext()
     }
 
-    function runVeyra(commands, okMessage) {
-        if (writerProc.running) writerProc.running = false
-        writerProc.okMessage = okMessage
-        const chain = commands.map(function(args) {
-            return "\"$VEYRA\" " + args.map(shellQuote).join(" ") + " >/dev/null 2>&1"
-        }).join(" && ")
-        writerProc.command = ["sh", "-c", "VEYRA=$(command -v veyra || echo /opt/veyra/cli/veyra); " + chain]
+    function runNext() {
+        writerProc.command = [Config.cliPath || "veyra"].concat(batches[0][0])
         writerProc.running = true
     }
 
+    function setMotion(ms) {
+        if (!Number.isInteger(ms) || ms < 0 || ms === Theme.motionMs) return
+        runVeyra([["theme", "set", "motion.motionMs", ms]])
+    }
+
     function applyPreset(presetId) {
-        runVeyra([["theme", "preset", presetId]], "Theme: " + presetId)
+        runVeyra([["theme", "preset", presetId]])
     }
 
     function applyLayoutPreset(presetId) {
-        runVeyra([["config", "preset", presetId]], "Density: " + presetId)
+        runVeyra([["config", "preset", presetId]])
     }
 
     function setBarPosition(pos) {
-        runVeyra([["config", "set", "bar.position", pos]], "Bar: " + pos)
+        runVeyra([["config", "set", "bar.position", pos]])
     }
 
     function stepBarHeight(delta) {
         const next = Math.max(24, Math.min(44, Config.barHeight + delta))
         if (next === Config.barHeight) return
-        runVeyra([["config", "set", "bar.height", next]], "Bar: " + next + "px")
+        runVeyra([["config", "set", "bar.height", next]])
     }
 
     function stepCornerRadius(delta) {
         const nextCtrl = Math.max(0, Math.min(12, Theme.radiusControl + delta))
         if (nextCtrl === Theme.radiusControl) return
-        const nextInner = Math.max(0, nextCtrl - 2)
+        const nextInner = Math.max(0, nextCtrl - 1)
         const nextOuter = nextCtrl === 0 ? 0 : nextCtrl + 2
         runVeyra([
             ["theme", "set", "metrics.radiusInner", nextInner],
             ["theme", "set", "metrics.radiusControl", nextCtrl],
             ["theme", "set", "metrics.radius", nextOuter],
+            ["theme", "set", "metrics.radiusSm", nextInner],
+            ["theme", "set", "metrics.radiusMd", nextCtrl],
+            ["theme", "set", "metrics.radiusLg", nextOuter],
             ["theme", "sync"]
-        ], "Radius: " + nextOuter + "px")
+        ])
     }
 
     function stepGaps(delta) {
@@ -103,7 +112,7 @@ Item {
         runVeyra([
             ["theme", "set", "metrics.gap", next],
             ["theme", "sync"]
-        ], "Gap: " + next + "px")
+        ])
     }
 
     function stepFontSize(delta) {
@@ -117,23 +126,29 @@ Item {
             ["theme", "set", "typography.sizeLg", nextMd + 2],
             ["theme", "set", "typography.sizeXl", nextMd + 9],
             ["theme", "sync"]
-        ], "Font: " + nextMd + "px")
+        ])
     }
 
     function resetDefaults() {
         runVeyra([
             ["theme", "reset"],
             ["config", "reset"]
-        ], "Reset to defaults")
+        ])
     }
 
     Process {
         id: writerProc
-        property string okMessage: ""
         onExited: function(code, status) {
-            Theme.reload()
-            Config.reload()
-            store.showStatus(code === 0 ? okMessage : "Failed to save")
+            const batch = store.batches[0]
+            batch.shift()
+            if (code !== 0 || batch.length === 0) {
+                store.batches.shift()
+                Theme.reload()
+                Config.reload()
+                if (code === 0) store.saved()
+                else store.showStatus("Could not save changes. Check the Veyra CLI.")
+            }
+            if (store.batches.length) Qt.callLater(store.runNext)
         }
     }
 

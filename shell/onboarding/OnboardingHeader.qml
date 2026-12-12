@@ -23,7 +23,7 @@ Rectangle {
         spacing: 12
 
         Text {
-            text: "veyra"
+            text: "Veyra"
             color: Theme.fg
             font.family: Theme.fontSans
             font.pixelSize: Theme.sizeLg
@@ -55,7 +55,7 @@ Rectangle {
                             ? Theme.fg
                             : (index < header.currentStep ? Theme.fgMuted : Theme.fgSubtle)
                         font.family: Theme.fontSans
-                        font.pixelSize: Theme.sizeXs
+                        font.pixelSize: Theme.sizeSm
                         font.weight: index === header.currentStep ? Font.Medium : Font.Normal
                     }
 

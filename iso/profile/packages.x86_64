@@ -34,6 +34,7 @@ pipewire-pulse
 pipewire-jack
 wireplumber
 power-profiles-daemon
+upower
 xdg-desktop-portal
 xdg-desktop-portal-gnome
 xdg-desktop-portal-gtk
@@ -59,14 +60,18 @@ vulkan-radeon
 intel-media-driver
 qt6-base
 qt6-declarative
+qt6-svg
 qt6-wayland
 wl-clipboard
 cliphist
+wtype
+wlsunset
 swayidle
 grim
 slurp
 brightnessctl
 playerctl
+ffmpeg
 inter-font
 ttf-jetbrains-mono-nerd
 noto-fonts
