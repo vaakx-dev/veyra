@@ -25,9 +25,13 @@ from installer.network import probe_network, scan_wifi
 from installer.tui import run_tui_wizard
 from installer.veyra_install import (
     DEFAULT_MIRRORS,
+    _cleanup_live_iso_files,
     _cleanup_mount,
+    _copy_host_pacman_keyring,
     _ensure_mirrorlist,
     _ensure_pacman_keyring,
+    _ensure_target_kernel_and_ucode,
+    _find_live_squashfs,
     _run_logged,
     add_mkinitcpio_modules,
     build_install_plan,
@@ -39,6 +43,7 @@ from installer.veyra_install import (
     load_app_catalog,
     load_base_packages,
     set_chroot_passwords,
+    set_pacman_disable_download_timeout,
     set_pacman_parallel_downloads,
     strip_fstab_subvolid,
 )
@@ -342,6 +347,90 @@ class TestInstallerHelpers(unittest.TestCase):
     def test_base_packages_includes_sudo(self) -> None:
         base_packages = load_base_packages(REPO_ROOT)
         self.assertIn("sudo", base_packages)
+
+    def test_iso_packages_and_pacman_conf_support_offline_install(self) -> None:
+        base_packages = load_base_packages(REPO_ROOT)
+        iso_pkgs = [
+            line.strip()
+            for line in (REPO_ROOT / "iso" / "profile" / "packages.x86_64").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        self.assertEqual(len(iso_pkgs), len(set(iso_pkgs)))
+        for pkg in (*base_packages, "squashfs-tools", "intel-media-driver"):
+            self.assertIn(pkg, iso_pkgs)
+        iso_pacman = (REPO_ROOT / "iso" / "profile" / "pacman.conf").read_text(encoding="utf-8")
+        self.assertIn("ParallelDownloads = 10", iso_pacman)
+        self.assertIn("DisableDownloadTimeout", iso_pacman)
+
+    def test_set_pacman_disable_download_timeout(self) -> None:
+        conf = "[options]\nParallelDownloads = 10\n#DisableDownloadTimeout\n"
+        updated = set_pacman_disable_download_timeout(conf)
+        self.assertIn("\nDisableDownloadTimeout\n", updated)
+        self.assertNotIn("#DisableDownloadTimeout", updated)
+
+        no_key = "[options]\nColor\n"
+        inserted = set_pacman_disable_download_timeout(no_key)
+        self.assertIn("[options]\nDisableDownloadTimeout\nColor\n", inserted)
+
+    def test_find_live_squashfs_and_offline_helpers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bootmnt = Path(tmpdir) / "bootmnt"
+            self.assertIsNone(_find_live_squashfs(bootmnt))
+
+            fallback_sfs = bootmnt / "arch" / "x86_64" / "airootfs.sfs"
+            fallback_sfs.parent.mkdir(parents=True)
+            fallback_sfs.write_bytes(b"sfs")
+            self.assertEqual(_find_live_squashfs(bootmnt), fallback_sfs)
+
+            preferred_sfs = bootmnt / "veyra" / "x86_64" / "airootfs.sfs"
+            preferred_sfs.parent.mkdir(parents=True)
+            preferred_sfs.write_bytes(b"sfs")
+            self.assertEqual(_find_live_squashfs(bootmnt), preferred_sfs)
+
+            (bootmnt / "veyra" / "boot").mkdir(parents=True)
+            (bootmnt / "veyra" / "boot" / "intel-ucode.img").write_bytes(b"intel")
+            (bootmnt / "veyra" / "boot" / "amd-ucode.img").write_bytes(b"amd")
+
+            mount_root = Path(tmpdir) / "mnt"
+            (mount_root / "etc" / "systemd" / "system" / "getty@tty1.service.d").mkdir(parents=True)
+            (mount_root / "etc" / "systemd" / "system" / "getty@tty1.service.d" / "autologin.conf").write_text("x", encoding="utf-8")
+            (mount_root / "etc" / "systemd" / "system" / "multi-user.target.wants").mkdir(parents=True)
+            (mount_root / "etc" / "systemd" / "system" / "systemd-firstboot.service").write_text("x", encoding="utf-8")
+            (mount_root / "etc" / "systemd" / "system" / "pacman-init.service").write_text("x", encoding="utf-8")
+            (mount_root / "etc" / "systemd" / "system" / "multi-user.target.wants" / "pacman-init.service").write_text("x", encoding="utf-8")
+            (mount_root / "etc" / "mkinitcpio.conf.d").mkdir(parents=True)
+            (mount_root / "etc" / "mkinitcpio.conf.d" / "archiso.conf").write_text("x", encoding="utf-8")
+            (mount_root / "root").mkdir(parents=True)
+            (mount_root / "root" / ".bash_profile").write_text("x", encoding="utf-8")
+            (mount_root / "etc" / "machine-id").write_text("liveid\n", encoding="utf-8")
+            (mount_root / "etc" / "hostname").write_text("veyra-live\n", encoding="utf-8")
+
+            _cleanup_live_iso_files(str(mount_root))
+            self.assertFalse((mount_root / "etc" / "systemd" / "system" / "getty@tty1.service.d").exists())
+            self.assertFalse((mount_root / "etc" / "systemd" / "system" / "systemd-firstboot.service").exists())
+            self.assertFalse((mount_root / "etc" / "systemd" / "system" / "pacman-init.service").exists())
+            self.assertFalse((mount_root / "etc" / "systemd" / "system" / "multi-user.target.wants" / "pacman-init.service").exists())
+            self.assertFalse((mount_root / "etc" / "mkinitcpio.conf.d" / "archiso.conf").exists())
+            self.assertFalse((mount_root / "root" / ".bash_profile").exists())
+            self.assertFalse((mount_root / "etc" / "machine-id").exists())
+            self.assertFalse((mount_root / "etc" / "hostname").exists())
+
+            (mount_root / "usr" / "lib" / "modules" / "6.12.1-arch1-1").mkdir(parents=True)
+            (mount_root / "usr" / "lib" / "modules" / "6.12.1-arch1-1" / "vmlinuz").write_bytes(b"kernel")
+            _ensure_target_kernel_and_ucode(str(mount_root), preferred_sfs)
+            self.assertEqual((mount_root / "boot" / "vmlinuz-linux").read_bytes(), b"kernel")
+            self.assertEqual((mount_root / "boot" / "intel-ucode.img").read_bytes(), b"intel")
+            self.assertEqual((mount_root / "boot" / "amd-ucode.img").read_bytes(), b"amd")
+            self.assertTrue((mount_root / "etc" / "mkinitcpio.d" / "linux.preset").is_file())
+
+            host_gnupg = Path(tmpdir) / "host_gnupg"
+            host_gnupg.mkdir()
+            (host_gnupg / "pubring.gpg").write_bytes(b"pubring")
+            (host_gnupg / "S.gpg-agent").write_bytes(b"sock")
+            copied = _copy_host_pacman_keyring(str(mount_root), host_gnupg_dir=host_gnupg)
+            self.assertTrue(copied)
+            self.assertEqual((mount_root / "etc" / "pacman.d" / "gnupg" / "pubring.gpg").read_bytes(), b"pubring")
+            self.assertFalse((mount_root / "etc" / "pacman.d" / "gnupg" / "S.gpg-agent").exists())
 
     def test_strip_fstab_subvolid(self) -> None:
         raw = (
@@ -798,6 +887,7 @@ class TestInstallerEndToEnd(unittest.TestCase):
 
             with (
                 mock.patch("installer.veyra_install._run_preflight_checks"),
+                mock.patch("installer.veyra_install._find_live_squashfs", return_value=None),
                 mock.patch("installer.veyra_install._ensure_mirrorlist") as mirror_mock,
                 mock.patch("installer.veyra_install._ensure_pacman_keyring") as keyring_mock,
                 mock.patch("installer.disk.subprocess.run", side_effect=fake_run),
@@ -832,6 +922,7 @@ class TestInstallerEndToEnd(unittest.TestCase):
             pacman_conf = (mount_root / "etc" / "pacman.conf").read_text(encoding="utf-8")
             self.assertIn("[multilib]", pacman_conf)
             self.assertIn("ParallelDownloads = 10", pacman_conf)
+            self.assertIn("DisableDownloadTimeout", pacman_conf)
 
             npm_calls = [c for c in cmds if len(c) >= 3 and c[2] == "npm"]
             self.assertEqual(len(npm_calls), 1)
@@ -869,6 +960,95 @@ class TestInstallerEndToEnd(unittest.TestCase):
                     ["umount", "-R", str(mount_root)],
                 ],
             )
+
+    def test_execute_install_offline_squashfs_zero_network(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mount_root = Path(tmpdir) / "mnt"
+            bootmnt = Path(tmpdir) / "bootmnt"
+            sfs_path = bootmnt / "veyra" / "x86_64" / "airootfs.sfs"
+            sfs_path.parent.mkdir(parents=True)
+            sfs_path.write_bytes(b"sfs")
+            (bootmnt / "veyra" / "boot").mkdir(parents=True)
+            (bootmnt / "veyra" / "boot" / "intel-ucode.img").write_bytes(b"ucode")
+
+            (mount_root / "etc").mkdir(parents=True)
+            (mount_root / "etc" / "locale.gen").write_text("#en_US.UTF-8 UTF-8\n", encoding="utf-8")
+            (mount_root / "etc" / "mkinitcpio.conf").write_text("MODULES=()\n", encoding="utf-8")
+            (mount_root / "etc" / "pacman.conf").write_text(
+                "[options]\nParallelDownloads = 5\n#[multilib]\n#Include = /etc/pacman.d/mirrorlist\n",
+                encoding="utf-8",
+            )
+            (mount_root / "etc" / "machine-id").write_text("live\n", encoding="utf-8")
+            (mount_root / "etc" / "mkinitcpio.conf.d").mkdir(parents=True)
+            (mount_root / "etc" / "mkinitcpio.conf.d" / "archiso.conf").write_text("archiso\n", encoding="utf-8")
+            (mount_root / "usr" / "lib" / "modules" / "6.12.1-arch1-1").mkdir(parents=True)
+            (mount_root / "usr" / "lib" / "modules" / "6.12.1-arch1-1" / "vmlinuz").write_bytes(b"vmlinuz")
+
+            config = {
+                "mode": "full-disk",
+                "target_disk": "/dev/vda",
+                "mount_root": str(mount_root),
+                "hostname": "veyra-offline",
+                "username": "alex",
+                "password": "pw",
+                "timezone": "UTC",
+                "locale": "en_US.UTF-8",
+                "keymap": "us",
+                "apps": [],
+                "hardware_probe": {
+                    "cpuinfo": "vendor_id : GenuineIntel\n",
+                    "lspci": "00:02.0 VGA compatible controller: Intel UHD\n",
+                    "power_supply": [],
+                    "backlight": [],
+                    "is_uefi": True,
+                },
+            }
+            plan = build_install_plan(config=config, repo_root=REPO_ROOT, dry_run=False)
+            recorded: list[list[str]] = []
+
+            def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+                recorded.append(list(cmd))
+                if cmd and cmd[0] == "blkid":
+                    return subprocess.CompletedProcess(cmd, 0, stdout="11111111-2222-3333-4444-555555555555\n", stderr="")
+                if cmd and cmd[0] == "genfstab":
+                    return subprocess.CompletedProcess(
+                        cmd,
+                        0,
+                        stdout="UUID=11111111-2222-3333-4444-555555555555 / btrfs rw,subvol=/@ 0 0\n",
+                        stderr="",
+                    )
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            def fake_popen(cmd: list[str], **kwargs: object) -> mock.MagicMock:
+                recorded.append(list(cmd))
+                proc = mock.MagicMock()
+                proc.stdout = io.StringIO("ok\n")
+                proc.wait.return_value = 0
+                return proc
+
+            with (
+                mock.patch("installer.veyra_install._run_preflight_checks"),
+                mock.patch("installer.veyra_install._find_live_squashfs", return_value=sfs_path),
+                mock.patch("installer.veyra_install._ensure_mirrorlist") as mirror_mock,
+                mock.patch("installer.veyra_install._ensure_pacman_keyring") as keyring_mock,
+                mock.patch("installer.disk.subprocess.run", side_effect=fake_run),
+                mock.patch("installer.veyra_install.subprocess.run", side_effect=fake_run),
+                mock.patch("installer.veyra_install.subprocess.Popen", side_effect=fake_popen),
+            ):
+                execute_install_plan(plan, dry_run=False)
+
+            mirror_mock.assert_not_called()
+            keyring_mock.assert_not_called()
+            self.assertTrue(any(c[0] == "unsquashfs" and str(sfs_path) in c for c in recorded))
+            self.assertFalse(any(c[0] == "pacstrap" for c in recorded))
+            self.assertFalse(any("pacman" in c and "-Sy" in c for c in recorded))
+            self.assertTrue(any(len(c) >= 3 and c[2] == "systemd-machine-id-setup" for c in recorded))
+            self.assertEqual((mount_root / "boot" / "vmlinuz-linux").read_bytes(), b"vmlinuz")
+            self.assertEqual((mount_root / "boot" / "intel-ucode.img").read_bytes(), b"ucode")
+            self.assertFalse((mount_root / "etc" / "mkinitcpio.conf.d" / "archiso.conf").exists())
+            pacman_conf = (mount_root / "etc" / "pacman.conf").read_text(encoding="utf-8")
+            self.assertIn("DisableDownloadTimeout", pacman_conf)
+            self.assertIn("ParallelDownloads = 10", pacman_conf)
 
     def test_plain_tui_wizard_fallback(self) -> None:
         answers = iter(

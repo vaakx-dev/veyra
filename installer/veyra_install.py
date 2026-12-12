@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -38,6 +39,15 @@ ProgressCallback = Callable[[dict[str, Any]], None]
 PLACEHOLDER_UUID = "00000000-0000-4000-8000-000000000000"
 LOCAL_REPO_DIR = Path("/opt/veyra/repo")
 LOCAL_REPO_DB_NAME = "veyra-local.db.tar.gz"
+LIVE_BOOTMNT_ROOT = Path("/run/archiso/bootmnt")
+LIVE_SQUASHFS_REL = Path("veyra") / "x86_64" / "airootfs.sfs"
+DEFAULT_LINUX_PRESET = (
+    'ALL_kver="/boot/vmlinuz-linux"\n'
+    "PRESETS=('default' 'fallback')\n"
+    'default_image="/boot/initramfs-linux.img"\n'
+    'fallback_image="/boot/initramfs-linux-fallback.img"\n'
+    'fallback_options="-S autodetect"\n'
+)
 DEFAULT_PARALLEL_DOWNLOADS = 10
 OPT_IN_APP_TIMEOUT_SECONDS = 600
 DEFAULT_MIRRORS: tuple[str, ...] = (
@@ -84,7 +94,7 @@ FALLBACK_TIMEZONES: tuple[str, ...] = (
 
 INSTALL_STEPS: tuple[str, ...] = (
     "Partitioning & formatting disk",
-    "Installing base system (pacstrap)",
+    "Installing base system",
     "Generating filesystem table (fstab)",
     "Writing system configuration",
     "Installing Limine bootloader",
@@ -309,6 +319,32 @@ def set_pacman_parallel_downloads(
     return "\n".join(out) + "\n"
 
 
+def set_pacman_disable_download_timeout(pacman_conf_text: str) -> str:
+    lines = pacman_conf_text.splitlines()
+    out: list[str] = []
+    replaced = False
+    for line in lines:
+        if not replaced and re.match(r"^\s*#?\s*DisableDownloadTimeout\s*$", line):
+            out.append("DisableDownloadTimeout")
+            replaced = True
+            continue
+        out.append(line)
+
+    if not replaced:
+        inserted = False
+        with_insert: list[str] = []
+        for line in out:
+            with_insert.append(line)
+            if not inserted and line.strip() == "[options]":
+                with_insert.append("DisableDownloadTimeout")
+                inserted = True
+        if not inserted:
+            with_insert.append("DisableDownloadTimeout")
+        out = with_insert
+
+    return "\n".join(out) + "\n"
+
+
 def configure_mkinitcpio_fast_compression(mkinitcpio_text: str) -> str:
     lines = mkinitcpio_text.splitlines()
     out: list[str] = []
@@ -359,6 +395,7 @@ def build_pacstrap_pacman_conf(
 ) -> str:
     updated = enable_multilib_in_pacman_conf(base_conf_text)
     updated = set_pacman_parallel_downloads(updated, parallel_downloads)
+    updated = set_pacman_disable_download_timeout(updated)
     if repo_dir is None or "[veyra-local]" in updated:
         return updated
     section = (
@@ -541,6 +578,7 @@ def build_install_plan(
         files_to_write[f"{mount_root}/etc/environment"] = environment_content
 
     chroot_commands: list[list[str]] = [
+        ["arch-chroot", mount_root, "systemd-machine-id-setup"],
         ["arch-chroot", mount_root, "ln", "-sf", f"/usr/share/zoneinfo/{timezone}", "/etc/localtime"],
         ["arch-chroot", mount_root, "hwclock", "--systohc"],
         ["arch-chroot", mount_root, "locale-gen"],
@@ -839,6 +877,103 @@ def _run_preflight_checks(plan: dict[str, Any]) -> None:
         raise RuntimeError(f"Refusing to install onto live boot disk: {', '.join(sorted(conflict))}")
 
 
+def _find_live_squashfs(bootmnt_root: Path | None = None) -> Path | None:
+    root = LIVE_BOOTMNT_ROOT if bootmnt_root is None else bootmnt_root
+    preferred = root / LIVE_SQUASHFS_REL
+    if preferred.is_file():
+        return preferred
+    if root.is_dir():
+        for candidate in sorted(root.glob("*/x86_64/airootfs.sfs")):
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def _cleanup_live_iso_files(mount_root: str) -> None:
+    root = Path(mount_root)
+    rel_paths = (
+        "etc/systemd/system/getty@tty1.service.d/autologin.conf",
+        "etc/systemd/system/systemd-firstboot.service",
+        "etc/systemd/system/pacman-init.service",
+        "etc/systemd/system/multi-user.target.wants/pacman-init.service",
+        "etc/mkinitcpio.conf.d/archiso.conf",
+        "root/.bash_profile",
+        "etc/machine-id",
+        "etc/hostname",
+    )
+    for rel in rel_paths:
+        target = root / rel
+        if target.is_symlink() or target.exists():
+            target.unlink(missing_ok=True)
+    autologin_dir = root / "etc" / "systemd" / "system" / "getty@tty1.service.d"
+    if autologin_dir.is_dir():
+        try:
+            autologin_dir.rmdir()
+        except OSError:
+            pass
+
+
+def _ensure_target_kernel_and_ucode(
+    mount_root: str,
+    sfs_path: Path,
+    progress_cb: ProgressCallback | None = None,
+) -> None:
+    root = Path(mount_root)
+    boot_dir = root / "boot"
+    boot_dir.mkdir(parents=True, exist_ok=True)
+
+    target_vmlinuz = boot_dir / "vmlinuz-linux"
+    if not target_vmlinuz.is_file():
+        modules_dir = root / "usr" / "lib" / "modules"
+        kernel_src: Path | None = None
+        if modules_dir.is_dir():
+            for candidate in sorted(modules_dir.glob("*/vmlinuz")):
+                if candidate.is_file():
+                    kernel_src = candidate
+                    break
+        if kernel_src is None:
+            fallback_kernel = sfs_path.parent.parent / "boot" / "x86_64" / "vmlinuz-linux"
+            if fallback_kernel.is_file():
+                kernel_src = fallback_kernel
+        if kernel_src is not None:
+            shutil.copy2(kernel_src, target_vmlinuz)
+            _emit(progress_cb, {"type": "log", "line": f"Installed kernel image from {kernel_src}"})
+
+    iso_boot_candidates = (
+        sfs_path.parent.parent / "boot",
+        LIVE_BOOTMNT_ROOT / "veyra" / "boot",
+    )
+    for ucode_name in ("intel-ucode.img", "amd-ucode.img"):
+        dst = boot_dir / ucode_name
+        if dst.is_file():
+            continue
+        for boot_src_dir in iso_boot_candidates:
+            src = boot_src_dir / ucode_name
+            if src.is_file():
+                shutil.copy2(src, dst)
+                _emit(progress_cb, {"type": "log", "line": f"Installed microcode image: {ucode_name}"})
+                break
+
+    preset_path = root / "etc" / "mkinitcpio.d" / "linux.preset"
+    if not preset_path.is_file():
+        preset_path.parent.mkdir(parents=True, exist_ok=True)
+        preset_path.write_text(DEFAULT_LINUX_PRESET, encoding="utf-8")
+
+
+def _copy_host_pacman_keyring(
+    mount_root: str,
+    host_gnupg_dir: Path | None = None,
+    progress_cb: ProgressCallback | None = None,
+) -> bool:
+    src = Path("/etc/pacman.d/gnupg") if host_gnupg_dir is None else host_gnupg_dir
+    if not (src / "pubring.gpg").is_file():
+        return False
+    dst = Path(mount_root) / "etc" / "pacman.d" / "gnupg"
+    shutil.copytree(src, dst, dirs_exist_ok=True, ignore=shutil.ignore_patterns("S.*", "*.lock"))
+    _emit(progress_cb, {"type": "log", "line": "Copied initialized pacman keyring from live host"})
+    return True
+
+
 def _configure_target_pacman_conf(mount_root: str) -> None:
     pacman_conf_path = Path(mount_root) / "etc" / "pacman.conf"
     if not pacman_conf_path.is_file():
@@ -846,6 +981,7 @@ def _configure_target_pacman_conf(mount_root: str) -> None:
     original = pacman_conf_path.read_text(encoding="utf-8")
     updated = enable_multilib_in_pacman_conf(original)
     updated = set_pacman_parallel_downloads(updated, DEFAULT_PARALLEL_DOWNLOADS)
+    updated = set_pacman_disable_download_timeout(updated)
     if updated != original:
         pacman_conf_path.write_text(updated, encoding="utf-8")
 
@@ -854,7 +990,7 @@ def _missing_pacman_packages(mount_root: str, packages: list[str]) -> list[str]:
     missing: list[str] = []
     for pkg in packages:
         probe = subprocess.run(
-            ["arch-chroot", mount_root, "pacman", "-Q", pkg],
+            ["arch-chroot", mount_root, "pacman", "-T", pkg],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -863,6 +999,57 @@ def _missing_pacman_packages(mount_root: str, packages: list[str]) -> list[str]:
         if probe.returncode != 0:
             missing.append(pkg)
     return missing
+
+
+def _run_pacman_with_retry(
+    mount_root: str,
+    packages: list[str],
+    progress_cb: ProgressCallback | None = None,
+    timeout: float | None = None,
+) -> None:
+    cmd = ["arch-chroot", mount_root, "pacman", "-Sy", "--needed", "--noconfirm", *packages]
+    try:
+        _run_logged(cmd, progress_cb=progress_cb, timeout=timeout)
+    except RuntimeError:
+        db_lock = Path(mount_root) / "var" / "lib" / "pacman" / "db.lck"
+        if db_lock.exists():
+            db_lock.unlink()
+        _emit(progress_cb, {"type": "log", "line": "Retrying pacman download once..."})
+        _run_logged(cmd, progress_cb=progress_cb, timeout=timeout)
+
+
+def _install_base_system_offline(
+    mount_root: str,
+    sfs_path: Path,
+    hw: HardwareProfile,
+    progress_cb: ProgressCallback | None = None,
+) -> None:
+    _emit(progress_cb, {"type": "log", "line": f"Unpacking offline system image: {sfs_path}"})
+    _run_logged(
+        ["unsquashfs", "-f", "-no-progress", "-d", mount_root, "-excludes", str(sfs_path), "boot"],
+        progress_cb=progress_cb,
+    )
+    _cleanup_live_iso_files(mount_root)
+    _ensure_target_kernel_and_ucode(mount_root, sfs_path, progress_cb=progress_cb)
+    _configure_target_pacman_conf(mount_root)
+    _copy_host_pacman_keyring(mount_root, progress_cb=progress_cb)
+
+    if hw.packages:
+        missing_hw = _missing_pacman_packages(mount_root, list(hw.packages))
+        if missing_hw:
+            _ensure_mirrorlist(
+                mirrorlist_path=Path(mount_root) / "etc" / "pacman.d" / "mirrorlist",
+                progress_cb=progress_cb,
+            )
+            target_pubring = Path(mount_root) / "etc" / "pacman.d" / "gnupg" / "pubring.gpg"
+            if not target_pubring.is_file():
+                _run_logged(["arch-chroot", mount_root, "pacman-key", "--init"], progress_cb=progress_cb)
+                _run_logged(["arch-chroot", mount_root, "pacman-key", "--populate", "archlinux"], progress_cb=progress_cb)
+            _emit(
+                progress_cb,
+                {"type": "log", "line": f"Installing hardware packages: {', '.join(missing_hw)}"},
+            )
+            _run_pacman_with_retry(mount_root, missing_hw, progress_cb=progress_cb)
 
 
 def _install_opt_in_apps_in_chroot(
@@ -890,13 +1077,18 @@ def _install_opt_in_apps_in_chroot(
     if needed_pacman_pkgs:
         missing_pkgs = _missing_pacman_packages(mount_root, needed_pacman_pkgs)
         if missing_pkgs:
+            _ensure_mirrorlist(
+                mirrorlist_path=Path(mount_root) / "etc" / "pacman.d" / "mirrorlist",
+                progress_cb=progress_cb,
+            )
             _emit(
                 progress_cb,
                 {"type": "log", "line": f"Installing pacman packages: {', '.join(missing_pkgs)}"},
             )
             try:
-                _run_logged(
-                    ["arch-chroot", mount_root, "pacman", "-Sy", "--needed", "--noconfirm", *missing_pkgs],
+                _run_pacman_with_retry(
+                    mount_root,
+                    missing_pkgs,
                     progress_cb=progress_cb,
                     timeout=timeout,
                 )
@@ -1038,24 +1230,33 @@ def execute_install_plan(
         _emit_step(progress_cb, 1, "done")
 
         _emit_step(progress_cb, 2, "running")
-        _ensure_mirrorlist(progress_cb=progress_cb)
-        _ensure_pacman_keyring(progress_cb=progress_cb)
-        local_repo_dir = Path(plan.get("_local_repo_dir") or str(LOCAL_REPO_DIR))
-        local_repo_db = local_repo_dir / LOCAL_REPO_DB_NAME
-        temp_pacman_conf: Path | None = None
-        try:
-            host_conf = Path("/etc/pacman.conf")
-            base_text = host_conf.read_text(encoding="utf-8") if host_conf.is_file() else ""
-            repo_dir_arg = local_repo_dir if local_repo_db.is_file() else None
-            conf_text = build_pacstrap_pacman_conf(base_text, repo_dir=repo_dir_arg)
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False, encoding="utf-8") as tmp:
-                tmp.write(conf_text)
-                temp_pacman_conf = Path(tmp.name)
-            pacstrap_cmd = ["pacstrap", "-K", "-C", str(temp_pacman_conf), mount_root, *plan["pacstrap_packages"]]
-            _run_logged(pacstrap_cmd, progress_cb=progress_cb)
-        finally:
-            if temp_pacman_conf is not None and temp_pacman_conf.exists():
-                temp_pacman_conf.unlink()
+        live_sfs = _find_live_squashfs()
+        if live_sfs is not None:
+            _install_base_system_offline(
+                mount_root=mount_root,
+                sfs_path=live_sfs,
+                hw=hw,
+                progress_cb=progress_cb,
+            )
+        else:
+            _ensure_mirrorlist(progress_cb=progress_cb)
+            _ensure_pacman_keyring(progress_cb=progress_cb)
+            local_repo_dir = Path(plan.get("_local_repo_dir") or str(LOCAL_REPO_DIR))
+            local_repo_db = local_repo_dir / LOCAL_REPO_DB_NAME
+            temp_pacman_conf: Path | None = None
+            try:
+                host_conf = Path("/etc/pacman.conf")
+                base_text = host_conf.read_text(encoding="utf-8") if host_conf.is_file() else ""
+                repo_dir_arg = local_repo_dir if local_repo_db.is_file() else None
+                conf_text = build_pacstrap_pacman_conf(base_text, repo_dir=repo_dir_arg)
+                with tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False, encoding="utf-8") as tmp:
+                    tmp.write(conf_text)
+                    temp_pacman_conf = Path(tmp.name)
+                pacstrap_cmd = ["pacstrap", "-K", "-C", str(temp_pacman_conf), mount_root, *plan["pacstrap_packages"]]
+                _run_logged(pacstrap_cmd, progress_cb=progress_cb)
+            finally:
+                if temp_pacman_conf is not None and temp_pacman_conf.exists():
+                    temp_pacman_conf.unlink()
         _emit_step(progress_cb, 2, "done")
 
         _emit_step(progress_cb, 3, "running")

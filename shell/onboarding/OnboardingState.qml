@@ -259,7 +259,7 @@ QtObject {
         installLogs = []
         installSteps = [
             { id: "1", label: "Partitioning & formatting disk", status: "pending" },
-            { id: "2", label: "Installing base system (pacstrap)", status: "pending" },
+            { id: "2", label: "Installing base system", status: "pending" },
             { id: "3", label: "Generating filesystem table (fstab)", status: "pending" },
             { id: "4", label: "Writing system configuration", status: "pending" },
             { id: "5", label: "Installing Limine bootloader", status: "pending" },
