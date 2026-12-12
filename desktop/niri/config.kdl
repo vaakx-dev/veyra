@@ -58,7 +58,6 @@ window-rule {
 }
 
 spawn-at-startup "quickshell" "-c" "veyra"
-spawn-at-startup "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1"
 spawn-at-startup "gnome-keyring-daemon" "--start" "--components=secrets"
 spawn-at-startup "wl-paste" "--watch" "cliphist" "store"
 spawn-at-startup "swayidle" "-w" "timeout" "300" "qs -c veyra ipc call lock lock" "before-sleep" "qs -c veyra ipc call lock lock"

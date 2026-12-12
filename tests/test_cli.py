@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -269,6 +270,25 @@ class VeyraCliTestCase(unittest.TestCase):
         self.assertTrue((self.user_veyra_dir / "agents" / "skills" / "veyra" / "SKILL.md").is_file())
         self.assertTrue((self.xdg_config_home / "gtk-3.0" / "settings.ini").is_file())
         self.assertTrue((self.xdg_config_home / "gtk-4.0" / "settings.ini").is_file())
+
+    def test_request_only_uses_registered_agent_and_preserves_arguments(self) -> None:
+        from cli.system import cmd_request
+
+        argv = ["/usr/bin/true", "one argument", "$(ignored)"]
+        with patch("cli.system.os.execv") as execute, patch("cli.system.subprocess.run") as ipc, patch("sys.stderr"):
+            self.assertEqual(cmd_request(["true"]), 2)
+            self.assertEqual(cmd_request([]), 2)
+            ipc.assert_not_called()
+            for status in ("unavailable", "pending", ""):
+                ipc.return_value = subprocess.CompletedProcess([], 0, status)
+                self.assertEqual(cmd_request(argv), 1)
+            ipc.side_effect = subprocess.TimeoutExpired("qs", 5)
+            self.assertEqual(cmd_request(argv), 1)
+            execute.assert_not_called()
+            ipc.side_effect = None
+            ipc.return_value = subprocess.CompletedProcess([], 0, "ready\n")
+            cmd_request(argv)
+            execute.assert_called_once_with("/usr/bin/pkexec", ["pkexec", "--disable-internal-agent", *argv])
 
     def test_doctor_reports_quickshell_qt_compatibility(self) -> None:
         qs = self.home_dir / "qs"

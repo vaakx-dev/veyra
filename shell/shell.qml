@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.Polkit
 import Quickshell.Wayland
 import "./config"
 import "./components"
@@ -29,6 +30,7 @@ ShellRoot {
 
     // A new keyboard surface replaces the previous one, including after IPC calls.
     function activatePanel(panel) {
+        if (panel !== requests && requests.open) requests.later()
         if (panel !== launcher && launcher.open) launcher.close()
         if (panel !== commandPalette && commandPalette.opened) commandPalette.close()
         if (panel !== keybindingsOverlay && keybindingsOverlay.opened) keybindingsOverlay.close()
@@ -81,8 +83,32 @@ ShellRoot {
         }
     }
 
+    Loader {
+        id: auth
+        active: !Quickshell.env("VEYRA_SPACE")
+        sourceComponent: PolkitAgent {}
+    }
+
+    Requests {
+        id: requests
+        flow: auth.item ? auth.item.flow : null
+        locked: lockscreen.locked
+        onOpenChanged: if (open) root.activatePanel(requests)
+    }
+
+    IpcHandler {
+        target: "requests"
+        function status(): string {
+            if (!auth.item || !auth.item.isRegistered) return "unavailable"
+            return requests.pending ? "pending" : "ready"
+        }
+        function toggle(): void { requests.toggle() }
+    }
+
     Bar {
         id: bar
+        pendingRequest: requests.pending
+        onToggleRequest: requests.toggle()
         indicator: osd
         unread: notifications.unread
         onToggleNotifications: {
@@ -90,7 +116,7 @@ ShellRoot {
             notifications.toggle()
         }
         sysStatus: sysStatus
-        visible: root.barVisible
+        visible: root.barVisible || requests.pending
         onToggleLauncher: launcher.toggle()
         onToggleSpaces: spaceSwitcher.toggle()
         onToggleSettings: settingsPanel.toggle()

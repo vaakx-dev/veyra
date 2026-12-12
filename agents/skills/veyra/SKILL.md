@@ -15,6 +15,7 @@ description: Manage Veyra OS configuration, themes, apps, Btrfs snapshots, centr
 ## CLI
 
 - `veyra apply [--dry-run]` — deploy configs, sync theme + GTK, sync central agent hub
+- `veyra request /absolute/program [args...]` — for authorized administrator tasks, send one command to the desktop shield for Polkit approval. Use direct arguments, never supply passwords or secrets. Respect denial.
 - `veyra doctor` — validate repo defaults, user JSON overrides, theme fragments, and binaries
 - `veyra apps list|info|install|remove <id>` — manage opt-in apps from `apps/catalog.json`
 - `veyra theme presets|preset <name>|set <key> <val>|reset|sync` — manage theme and sync Ghostty/Niri/Fish/GTK

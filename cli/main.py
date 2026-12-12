@@ -8,7 +8,7 @@ from cli.apps import cmd_apps
 from cli.config import cmd_config
 from cli.snapshot import cmd_snapshot
 from cli.space import cmd_space
-from cli.system import cmd_apply, cmd_doctor, cmd_lock, cmd_update
+from cli.system import cmd_apply, cmd_doctor, cmd_lock, cmd_request, cmd_update
 from cli.theme import cmd_theme
 
 
@@ -23,6 +23,7 @@ def usage() -> str:
         "                                           Manage layout presets and config.json overrides\n"
         "  apply [--dry-run]                        Deploy Veyra configs, agents, and theme\n"
         "  agents [list|sync]                       Manage central AGENTS.md and shared skills\n"
+        "  request /absolute/program [args...]      Request administrator approval in the bar\n"
         "  lock                                     Lock session via Quickshell IPC\n"
         "  update [--dry-run]                       Pull latest repo and re-sync theme\n"
         "  space [list|create|start|stop|destroy|attach|exec|screenshot|input|clipboard]\n"
@@ -45,6 +46,7 @@ COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "apply": cmd_apply,
     "agents": cmd_agents,
     "lock": cmd_lock,
+    "request": cmd_request,
     "update": cmd_update,
     "space": cmd_space,
     "snapshot": cmd_snapshot,

@@ -16,6 +16,8 @@ PanelWindow {
     property alias quiet: quickControls.quiet
     property alias controls: quickControls
     property string activeSpace: Config.defaultSpace
+    required property bool pendingRequest
+    signal toggleRequest()
     signal toggleNotifications()
     signal controlError(string message)
     signal toggleLauncher()
@@ -252,20 +254,21 @@ PanelWindow {
             onError: message => bar.controlError(message)
         }
         Tool {
+            visible: bar.pendingRequest
+            glyph: "system/shield"
+            ink: Theme.warning
+            label: "Review administrator request"
+            onClicked: bar.toggleRequest()
+        }
+        Tool {
             id: powerButton
             visible: bar.sysStatus.hasBattery
-            implicitWidth: batteryText.implicitWidth + 12
-            contentItem: Text {
-                id: batteryText
-                text: (bar.sysStatus.batteryCharging ? "+" : "") + bar.sysStatus.batteryPercent + "%"
-                color: powerButton.ink
-                font.family: Theme.fontSans
-                font.pixelSize: Theme.sizeSm
-                verticalAlignment: Text.AlignVCenter
-                horizontalAlignment: Text.AlignHCenter
+            contentItem: BatteryIcon {
+                percent: bar.sysStatus.batteryPercent
+                charging: bar.sysStatus.batteryCharging
+                pluggedIn: bar.sysStatus.pluggedIn
             }
-            label: "Battery · " + bar.sysStatus.batteryPercent + "%" + (bar.sysStatus.batteryCharging ? " · Charging" : "")
-            ink: !bar.sysStatus.batteryCharging && bar.sysStatus.batteryPercent <= 15 ? Theme.danger : Theme.fg
+            label: "Battery · " + bar.sysStatus.batteryLabel
             onClicked: bar.togglePower()
         }
         Tool {

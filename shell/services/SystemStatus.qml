@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
+import Quickshell.Services.UPower
 
 Scope {
     id: status
@@ -26,9 +27,14 @@ Scope {
     readonly property bool volumeMuted: pwReady ? !!pwSink.audio.muted : _volumeMuted
     readonly property bool networkOnline: _networkOnline
     readonly property bool networkKnown: _networkKnown
-    readonly property bool hasBattery: _hasBattery
-    readonly property int batteryPercent: _batteryPercent
-    readonly property bool batteryCharging: _batteryCharging
+    readonly property var battery: UPower.displayDevice
+    readonly property bool liveBattery: !!battery && battery.ready && battery.isPresent && battery.isLaptopBattery
+    readonly property bool hasBattery: liveBattery || _hasBattery
+    readonly property int batteryPercent: liveBattery ? Math.min(100, Math.round(battery.percentage * 100)) : _batteryPercent
+    readonly property bool batteryCharging: liveBattery ? battery.state === UPowerDeviceState.Charging : _batteryCharging
+    readonly property bool pluggedIn: liveBattery && !UPower.onBattery && battery.state !== UPowerDeviceState.Discharging
+    readonly property string batteryLabel: batteryPercent + "%" + (batteryCharging ? " · Charging"
+        : pluggedIn ? " · Plugged in" : batteryPercent <= 5 ? " · Critical" : batteryPercent <= 15 ? " · Low" : "")
 
     PwObjectTracker {
         objects: Pipewire.defaultAudioSink ? [Pipewire.defaultAudioSink] : []

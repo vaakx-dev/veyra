@@ -154,6 +154,32 @@ def cmd_apply(args: list[str]) -> int:
     return 0
 
 
+def cmd_request(args: list[str]) -> int:
+    if not args or not Path(args[0]).is_absolute():
+        print("Usage: veyra request /absolute/program [args...]", file=sys.stderr)
+        return 2
+    if not Path(args[0]).is_file() or not os.access(args[0], os.X_OK):
+        print("Expected an executable file.", file=sys.stderr)
+        return 2
+    try:
+        status = subprocess.run(
+            ["qs", "-c", "veyra", "ipc", "call", "requests", "status"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        status = None
+    if status and status.stdout.strip() == "pending":
+        print("Another administrator request is pending. Wait for it to finish.", file=sys.stderr)
+        return 1
+    if not status or status.returncode or status.stdout.strip() != "ready":
+        print("Veyra authentication is unavailable.", file=sys.stderr)
+        return 1
+    print(f"Requested command: {format_command(args)}", file=sys.stderr)
+    print("Review the request at the shield in the Veyra bar.", file=sys.stderr, flush=True)
+    # Keep the original argv and exit status. Only the session agent handles authentication.
+    os.execv("/usr/bin/pkexec", ["pkexec", "--disable-internal-agent", *args])
+
+
 def cmd_lock(args: list[str]) -> int:
     if args:
         print("Usage: veyra lock", file=sys.stderr)

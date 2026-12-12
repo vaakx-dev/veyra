@@ -509,7 +509,7 @@ PanelWindow {
                     Label {
                         visible: popover.sysStatus.hasBattery
                         Layout.margins: 7
-                        text: popover.sysStatus.batteryPercent + "%" + (popover.sysStatus.batteryCharging ? " · Charging" : "")
+                        text: popover.sysStatus.batteryLabel
                         color: Theme.fgMuted
                     }
                     Repeater {
