@@ -1,10 +1,9 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
-import Quickshell.Io
-import Quickshell.Services.Greetd
 import Quickshell.Wayland
 import "./config"
+import "./components" as Components
 import "./ui" as Ui
 
 ShellRoot {
@@ -24,146 +23,16 @@ ShellRoot {
 
         property string currentTime: Qt.formatTime(new Date(), "HH:mm")
         property string currentDate: Qt.formatDate(new Date(), "dddd, d MMMM")
-        property string hostname: Quickshell.env("HOSTNAME") || "veyra"
-        property string statusMessage: ""
-        property bool statusError: false
-        property bool authenticating: false
-        property bool awaitingResponse: false
-        property bool echoResponse: false
-        property string pendingPassword: ""
-        property bool rescueMode: Config.greeterSession === "ghostty"
 
-        readonly property var sessions: [
-            { id: "niri", label: "niri", command: [Config.greeterSession && Config.greeterSession !== "ghostty" ? Config.greeterSession : "niri-session"] },
-            { id: "ghostty", label: "ghostty", command: ["ghostty"] }
-        ]
-
-        function currentSession() {
-            return rescueMode ? sessions[1] : sessions[0]
-        }
-
-        function toggleRescueMode() {
-            if (authenticating) return
-            rescueMode = !rescueMode
-        }
-
-        function resetAuthState(clearPassword) {
-            authenticating = false
-            awaitingResponse = false
-            echoResponse = false
-            pendingPassword = ""
-            if (clearPassword) {
-                passField.setText("")
-            }
-        }
-
-        function cancelAuth() {
-            if (authenticating || awaitingResponse) {
-                Greetd.cancelSession()
-            }
-            resetAuthState(true)
-            statusError = false
-            statusMessage = ""
-            if (userField.text.trim().length > 0) {
-                passField.inputItem.forceActiveFocus()
-            } else {
-                userField.inputItem.forceActiveFocus()
-            }
-        }
-
-        function submitLogin() {
-            const username = userField.text.trim()
-            if (username.length === 0) {
-                statusError = true
-                statusMessage = "Enter a username."
-                userField.inputItem.forceActiveFocus()
-                return
-            }
-
-            if (awaitingResponse) {
-                const answer = passField.text
-                passField.setText("")
-                awaitingResponse = false
-                statusError = false
-                statusMessage = "Verifying..."
-                Greetd.respond(answer)
-                return
-            }
-
-            if (authenticating) return
-
-            authenticating = true
-            awaitingResponse = false
-            echoResponse = false
-            pendingPassword = passField.text
-            passField.setText("")
-            statusError = false
-            statusMessage = "Authenticating " + username + "..."
-            Greetd.createSession(username)
+        Components.GreeterAuth {
+            id: auth
+            onClearPasswordRequested: passField.setText("")
+            onFocusPasswordRequested: passField.inputItem.forceActiveFocus()
+            onFocusUsernameRequested: userField.inputItem.forceActiveFocus()
         }
 
         Component.onCompleted: {
             Qt.callLater(function() { userField.inputItem.forceActiveFocus() })
-        }
-
-        FileView {
-            id: hostnameFile
-            path: "/etc/hostname"
-            onLoaded: {
-                const raw = text().trim()
-                if (raw.length > 0) {
-                    greeterWindow.hostname = raw
-                }
-            }
-        }
-
-        Connections {
-            target: Greetd
-
-            function onAuthMessage(message, error, responseRequired, echoResponse) {
-                if (error) {
-                    greeterWindow.statusError = true
-                    greeterWindow.statusMessage = message && message.length > 0 ? message : "Authentication failed."
-                    greeterWindow.resetAuthState(true)
-                    passField.inputItem.forceActiveFocus()
-                    return
-                }
-
-                if (responseRequired) {
-                    if (greeterWindow.pendingPassword.length > 0) {
-                        const secret = greeterWindow.pendingPassword
-                        greeterWindow.pendingPassword = ""
-                        Greetd.respond(secret)
-                        return
-                    }
-                    greeterWindow.awaitingResponse = true
-                    greeterWindow.echoResponse = echoResponse
-                    greeterWindow.statusError = false
-                    greeterWindow.statusMessage = message && message.length > 0 ? message : "Enter password."
-                    passField.inputItem.forceActiveFocus()
-                    return
-                }
-
-                if (message && message.length > 0) {
-                    greeterWindow.statusError = false
-                    greeterWindow.statusMessage = message
-                }
-            }
-
-            function onReadyToLaunch() {
-                const session = greeterWindow.currentSession()
-                greeterWindow.statusError = false
-                greeterWindow.statusMessage = "Launching " + session.label + "..."
-                greeterWindow.pendingPassword = ""
-                Greetd.launch(session.command)
-            }
-
-            function onError(error) {
-                greeterWindow.resetAuthState(true)
-                greeterWindow.statusError = true
-                greeterWindow.statusMessage = error ? String(error) : "Authentication failed. Try again."
-                passField.inputItem.forceActiveFocus()
-            }
         }
 
         Timer {
@@ -183,10 +52,10 @@ ShellRoot {
 
             Keys.onPressed: function(event) {
                 if (event.key === Qt.Key_F2) {
-                    greeterWindow.toggleRescueMode()
+                    auth.toggleRescueMode()
                     event.accepted = true
                 } else if (event.key === Qt.Key_Escape) {
-                    greeterWindow.cancelAuth()
+                    auth.cancelAuth(userField.text.trim().length > 0)
                     event.accepted = true
                 }
             }
@@ -248,8 +117,8 @@ ShellRoot {
                             Item { Layout.fillWidth: true }
 
                             Text {
-                                visible: Config.greeterShowHostname && greeterWindow.hostname.length > 0
-                                text: greeterWindow.hostname
+                                visible: Config.greeterShowHostname && auth.hostname.length > 0
+                                text: auth.hostname
                                 color: Theme.fgMuted
                                 font.family: Theme.fontMono
                                 font.pixelSize: Theme.sizeXs
@@ -264,14 +133,9 @@ ShellRoot {
                             fieldHeight: 36
                             fillColor: Theme.surfaceAlt
                             idleBorderColor: "transparent"
-                            inputEnabled: !greeterWindow.authenticating
+                            inputEnabled: !auth.authenticating
                             tabTarget: passField.inputItem
-                            onEdited: {
-                                if (greeterWindow.statusError) {
-                                    greeterWindow.statusError = false
-                                    greeterWindow.statusMessage = ""
-                                }
-                            }
+                            onEdited: auth.clearError()
                             onAccepted: passField.inputItem.forceActiveFocus()
                         }
 
@@ -279,21 +143,18 @@ ShellRoot {
                             id: passField
                             showHeader: false
                             placeholder: "Password"
-                            echoMode: greeterWindow.echoResponse ? TextInput.Normal : TextInput.Password
+                            echoMode: auth.echoResponse ? TextInput.Normal : TextInput.Password
                             fieldHeight: 36
                             fillColor: Theme.surfaceAlt
                             idleBorderColor: "transparent"
-                            hasError: greeterWindow.statusError
-                            inputEnabled: !greeterWindow.authenticating || greeterWindow.awaitingResponse
+                            hasError: auth.statusError
+                            inputEnabled: !auth.authenticating || auth.awaitingResponse
                             tabTarget: signInButton
                             backtabTarget: userField.inputItem
                             onEdited: function(nextText) {
-                                if (greeterWindow.statusError && nextText.length > 0) {
-                                    greeterWindow.statusError = false
-                                    greeterWindow.statusMessage = ""
-                                }
+                                if (nextText.length > 0) auth.clearError()
                             }
-                            onAccepted: greeterWindow.submitLogin()
+                            onAccepted: auth.submitLogin(userField.text, passField.text)
                         }
 
                         Ui.Button {
@@ -301,18 +162,18 @@ ShellRoot {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 34
                             variant: "primary"
-                            text: greeterWindow.authenticating && !greeterWindow.awaitingResponse ? "..." : "Sign in"
-                            enabled: !(greeterWindow.authenticating && !greeterWindow.awaitingResponse)
+                            text: auth.authenticating && !auth.awaitingResponse ? "..." : "Sign in"
+                            enabled: !(auth.authenticating && !auth.awaitingResponse)
                             KeyNavigation.tab: rescueToggle
                             KeyNavigation.backtab: passField.inputItem
-                            onClicked: greeterWindow.submitLogin()
+                            onClicked: auth.submitLogin(userField.text, passField.text)
                         }
 
                         Text {
                             Layout.fillWidth: true
-                            visible: greeterWindow.statusMessage.length > 0
-                            text: greeterWindow.statusMessage
-                            color: greeterWindow.statusError ? Theme.danger : Theme.fgMuted
+                            visible: auth.statusMessage.length > 0
+                            text: auth.statusMessage
+                            color: auth.statusError ? Theme.danger : Theme.fgMuted
                             font.family: Theme.fontSans
                             font.pixelSize: Theme.sizeXs
                             wrapMode: Text.WordWrap
@@ -329,12 +190,12 @@ ShellRoot {
                 implicitWidth: rescueRow.implicitWidth + 14
                 height: 26
                 radius: Theme.radiusControl
-                color: greeterWindow.rescueMode
+                color: auth.rescueMode
                     ? Theme.surfaceAlt
                     : (rescueArea.containsMouse ? Theme.surface : "transparent")
                 border.color: rescueToggle.activeFocus
                     ? Theme.borderFocus
-                    : (greeterWindow.rescueMode ? Theme.border : "transparent")
+                    : (auth.rescueMode ? Theme.border : "transparent")
                 border.width: Theme.borderWidth
                 activeFocusOnTab: true
                 KeyNavigation.tab: Config.greeterShowPowerActions ? rebootButton : userField.inputItem
@@ -342,8 +203,8 @@ ShellRoot {
 
                 Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
-                Keys.onReturnPressed: greeterWindow.toggleRescueMode()
-                Keys.onSpacePressed: greeterWindow.toggleRescueMode()
+                Keys.onReturnPressed: auth.toggleRescueMode()
+                Keys.onSpacePressed: auth.toggleRescueMode()
 
                 RowLayout {
                     id: rescueRow
@@ -354,13 +215,13 @@ ShellRoot {
                         width: 5
                         height: 5
                         radius: 1
-                        color: greeterWindow.rescueMode ? Theme.fg : Theme.fgMuted
-                        opacity: greeterWindow.rescueMode ? 1.0 : 0.5
+                        color: auth.rescueMode ? Theme.fg : Theme.fgMuted
+                        opacity: auth.rescueMode ? 1.0 : 0.5
                     }
 
                     Text {
-                        text: greeterWindow.rescueMode ? "ghostty" : "niri"
-                        color: greeterWindow.rescueMode
+                        text: auth.rescueMode ? "ghostty" : "niri"
+                        color: auth.rescueMode
                             ? Theme.fg
                             : (rescueArea.containsMouse ? Theme.fg : Theme.fgMuted)
                         font.family: Theme.fontMono
@@ -373,7 +234,7 @@ ShellRoot {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: greeterWindow.toggleRescueMode()
+                    onClicked: auth.toggleRescueMode()
                 }
             }
 

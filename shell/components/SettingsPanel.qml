@@ -1,158 +1,25 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
-import Quickshell.Io
 import Quickshell.Wayland
 import "../config"
+import "../ui" as Ui
 
 PanelWindow {
     id: panel
 
     property bool open: false
-    property string statusText: ""
 
-    readonly property var presets: [
-        { id: "monochrome-dark", label: "Dark" },
-        { id: "monochrome-light", label: "Light" },
-        { id: "slate", label: "Slate" },
-        { id: "warm-mono", label: "Warm" }
-    ]
-
-    readonly property var layoutPresets: [
-        { id: "compact", label: "Compact", barHeight: 28, gap: 4, radiusControl: 4, fontSize: 12 },
-        { id: "balanced", label: "Balanced", barHeight: 30, gap: 8, radiusControl: 6, fontSize: 13 },
-        { id: "spacious", label: "Spacious", barHeight: 40, gap: 12, radiusControl: 8, fontSize: 14 }
-    ]
-
-    readonly property var barPositions: [
-        { id: "top", label: "Top" },
-        { id: "bottom", label: "Bottom" }
-    ]
-
-    readonly property string activeThemeId: {
-        for (let i = 0; i < presets.length; i++) {
-            const id = presets[i].id
-            if (Theme.name === ("veyra-" + id) || Theme.name === id) return id
-        }
-        return ""
-    }
-
-    readonly property string activeLayoutId: {
-        for (let i = 0; i < layoutPresets.length; i++) {
-            const p = layoutPresets[i]
-            if (Config.barHeight === p.barHeight
-                && Theme.gap === p.gap
-                && Theme.radiusControl === p.radiusControl
-                && Theme.fontSize === p.fontSize) {
-                return p.id
-            }
-        }
-        return ""
+    SettingsStore {
+        id: store
     }
 
     function toggle() {
         open = !open
         if (open) {
-            statusText = ""
+            store.statusText = ""
             focusScope.forceActiveFocus()
         }
-    }
-
-    function showStatus(msg) {
-        statusText = msg
-        statusClearTimer.restart()
-    }
-
-    function shellQuote(arg) {
-        return "'" + String(arg).replace(/'/g, "'\\''") + "'"
-    }
-
-    function runVeyra(commands, okMessage) {
-        if (writerProc.running) writerProc.running = false
-        writerProc.okMessage = okMessage
-        const chain = commands.map(function(args) {
-            return "\"$VEYRA\" " + args.map(shellQuote).join(" ") + " >/dev/null 2>&1"
-        }).join(" && ")
-        writerProc.command = ["sh", "-c", "VEYRA=$(command -v veyra || echo /opt/veyra/cli/veyra); " + chain]
-        writerProc.running = true
-    }
-
-    function applyPreset(presetId) {
-        runVeyra([["theme", "preset", presetId]], "Theme: " + presetId)
-    }
-
-    function applyLayoutPreset(presetId) {
-        runVeyra([["config", "preset", presetId]], "Density: " + presetId)
-    }
-
-    function setBarPosition(pos) {
-        runVeyra([["config", "set", "bar.position", pos]], "Bar: " + pos)
-    }
-
-    function stepBarHeight(delta) {
-        const next = Math.max(24, Math.min(44, Config.barHeight + delta))
-        if (next === Config.barHeight) return
-        runVeyra([["config", "set", "bar.height", next]], "Bar: " + next + "px")
-    }
-
-    function stepCornerRadius(delta) {
-        const nextCtrl = Math.max(0, Math.min(12, Theme.radiusControl + delta))
-        if (nextCtrl === Theme.radiusControl) return
-        const nextInner = Math.max(0, nextCtrl - 2)
-        const nextOuter = nextCtrl === 0 ? 0 : nextCtrl + 2
-        runVeyra([
-            ["theme", "set", "metrics.radiusInner", nextInner],
-            ["theme", "set", "metrics.radiusControl", nextCtrl],
-            ["theme", "set", "metrics.radius", nextOuter],
-            ["theme", "sync"]
-        ], "Radius: " + nextOuter + "px")
-    }
-
-    function stepGaps(delta) {
-        const next = Math.max(0, Math.min(16, Theme.gap + delta))
-        if (next === Theme.gap) return
-        runVeyra([
-            ["theme", "set", "metrics.gap", next],
-            ["theme", "sync"]
-        ], "Gap: " + next + "px")
-    }
-
-    function stepFontSize(delta) {
-        const nextMd = Math.max(11, Math.min(16, Theme.fontSize + delta))
-        if (nextMd === Theme.fontSize) return
-        runVeyra([
-            ["theme", "set", "typography.fontSize", nextMd],
-            ["theme", "set", "typography.sizeXs", Math.max(9, nextMd - 2)],
-            ["theme", "set", "typography.sizeSm", Math.max(10, nextMd - 1)],
-            ["theme", "set", "typography.sizeMd", nextMd],
-            ["theme", "set", "typography.sizeLg", nextMd + 2],
-            ["theme", "set", "typography.sizeXl", nextMd + 9],
-            ["theme", "sync"]
-        ], "Font: " + nextMd + "px")
-    }
-
-    function resetDefaults() {
-        runVeyra([
-            ["theme", "reset"],
-            ["config", "reset"]
-        ], "Reset to defaults")
-    }
-
-    Process {
-        id: writerProc
-        property string okMessage: ""
-        onExited: function(code, status) {
-            Theme.reload()
-            Config.reload()
-            panel.showStatus(code === 0 ? okMessage : "Failed to save")
-        }
-    }
-
-    Timer {
-        id: statusClearTimer
-        interval: 2500
-        repeat: false
-        onTriggered: panel.statusText = ""
     }
 
     visible: open
@@ -229,91 +96,25 @@ PanelWindow {
                     }
                 }
 
-                component SegmentedControl: ColumnLayout {
-                    property string title: ""
-                    property var items: []
-                    property string activeId: ""
-                    signal selected(string id)
-
-                    Layout.fillWidth: true
-                    spacing: 4
-
-                    Text {
-                        Layout.leftMargin: 6
-                        text: title
-                        color: Theme.fgMuted
-                        font.family: Theme.fontSans
-                        font.pixelSize: Theme.sizeXs
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 28
-                        radius: Theme.radiusControl
-                        color: Theme.canvas
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.margins: 2
-                            spacing: 2
-
-                            Repeater {
-                                model: items
-
-                                Rectangle {
-                                    required property var modelData
-                                    readonly property bool isActive: activeId === modelData.id
-
-                                    Layout.fillWidth: true
-                                    Layout.fillHeight: true
-                                    radius: Theme.radiusInner
-                                    color: isActive
-                                        ? Theme.surfaceAlt
-                                        : (segArea.containsMouse ? Theme.surface : "transparent")
-
-                                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: modelData.label
-                                        color: isActive ? Theme.fg : Theme.fgMuted
-                                        font.family: Theme.fontSans
-                                        font.pixelSize: Theme.sizeXs
-                                        font.weight: isActive ? Font.Medium : Font.Normal
-                                    }
-
-                                    MouseArea {
-                                        id: segArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: selected(modelData.id)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                SegmentedControl {
+                Ui.LabeledSegmentedControl {
                     title: "Theme"
-                    items: panel.presets
-                    activeId: panel.activeThemeId
-                    onSelected: function(id) { panel.applyPreset(id) }
+                    items: store.presets
+                    activeId: store.activeThemeId
+                    onSelected: function(id) { store.applyPreset(id) }
                 }
 
-                SegmentedControl {
+                Ui.LabeledSegmentedControl {
                     title: "Density"
-                    items: panel.layoutPresets
-                    activeId: panel.activeLayoutId
-                    onSelected: function(id) { panel.applyLayoutPreset(id) }
+                    items: store.layoutPresets
+                    activeId: store.activeLayoutId
+                    onSelected: function(id) { store.applyLayoutPreset(id) }
                 }
 
-                SegmentedControl {
+                Ui.LabeledSegmentedControl {
                     title: "Bar Position"
-                    items: panel.barPositions
+                    items: store.barPositions
                     activeId: Config.barPosition
-                    onSelected: function(id) { panel.setBarPosition(id) }
+                    onSelected: function(id) { store.setBarPosition(id) }
                 }
 
                 Rectangle {
@@ -322,109 +123,32 @@ PanelWindow {
                     color: Theme.hairline
                 }
 
-                component StepperRow: RowLayout {
-                    property string labelText: ""
-                    property string valueText: ""
-                    signal decrement()
-                    signal increment()
-
-                    Layout.fillWidth: true
-                    Layout.leftMargin: 6
-                    Layout.rightMargin: 2
-                    height: Theme.rowHeight
-                    spacing: 4
-
-                    Text {
-                        text: labelText
-                        color: Theme.fg
-                        font.family: Theme.fontSans
-                        font.pixelSize: Theme.sizeSm
-                    }
-
-                    Item { Layout.fillWidth: true }
-
-                    Rectangle {
-                        width: 22
-                        height: 22
-                        radius: Theme.radiusInner
-                        color: minusArea.containsMouse ? Theme.surfaceAlt : Theme.canvas
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: "-"
-                            color: Theme.fg
-                            font.family: Theme.fontMono
-                            font.pixelSize: Theme.sizeSm
-                        }
-
-                        MouseArea {
-                            id: minusArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: decrement()
-                        }
-                    }
-
-                    Text {
-                        Layout.preferredWidth: 38
-                        horizontalAlignment: Text.AlignHCenter
-                        text: valueText
-                        color: Theme.fgMuted
-                        font.family: Theme.fontMono
-                        font.pixelSize: Theme.sizeXs
-                    }
-
-                    Rectangle {
-                        width: 22
-                        height: 22
-                        radius: Theme.radiusInner
-                        color: plusArea.containsMouse ? Theme.surfaceAlt : Theme.canvas
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: "+"
-                            color: Theme.fg
-                            font.family: Theme.fontMono
-                            font.pixelSize: Theme.sizeSm
-                        }
-
-                        MouseArea {
-                            id: plusArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: increment()
-                        }
-                    }
-                }
-
-                StepperRow {
+                Ui.SettingsStepperRow {
                     labelText: "Bar height"
                     valueText: Config.barHeight + "px"
-                    onDecrement: panel.stepBarHeight(-2)
-                    onIncrement: panel.stepBarHeight(2)
+                    onDecrement: store.stepBarHeight(-2)
+                    onIncrement: store.stepBarHeight(2)
                 }
 
-                StepperRow {
+                Ui.SettingsStepperRow {
                     labelText: "Radius"
                     valueText: Theme.radius + "px"
-                    onDecrement: panel.stepCornerRadius(-2)
-                    onIncrement: panel.stepCornerRadius(2)
+                    onDecrement: store.stepCornerRadius(-2)
+                    onIncrement: store.stepCornerRadius(2)
                 }
 
-                StepperRow {
+                Ui.SettingsStepperRow {
                     labelText: "Gaps"
                     valueText: Theme.gap + "px"
-                    onDecrement: panel.stepGaps(-2)
-                    onIncrement: panel.stepGaps(2)
+                    onDecrement: store.stepGaps(-2)
+                    onIncrement: store.stepGaps(2)
                 }
 
-                StepperRow {
+                Ui.SettingsStepperRow {
                     labelText: "Font size"
                     valueText: Theme.fontSize + "px"
-                    onDecrement: panel.stepFontSize(-1)
-                    onIncrement: panel.stepFontSize(1)
+                    onDecrement: store.stepFontSize(-1)
+                    onIncrement: store.stepFontSize(1)
                 }
 
                 Rectangle {
@@ -515,15 +239,15 @@ PanelWindow {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: panel.resetDefaults()
+                        onClicked: store.resetDefaults()
                     }
                 }
 
                 Text {
-                    visible: panel.statusText.length > 0
+                    visible: store.statusText.length > 0
                     Layout.leftMargin: 6
                     Layout.bottomMargin: 2
-                    text: panel.statusText
+                    text: store.statusText
                     color: Theme.fgMuted
                     font.family: Theme.fontMono
                     font.pixelSize: Theme.sizeXs
