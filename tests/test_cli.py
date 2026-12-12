@@ -300,7 +300,7 @@ class VeyraCliTestCase(unittest.TestCase):
     def test_request_only_uses_registered_agent_and_preserves_arguments(self) -> None:
         from cli.system import cmd_request
 
-        argv = ["/usr/bin/true", "one argument", "$(ignored)"]
+        argv = [sys.executable, "one argument", "$(ignored)"]
         with patch("cli.system.os.execv") as execute, patch("cli.system.subprocess.run") as ipc, patch("sys.stderr"):
             self.assertEqual(cmd_request(["true"]), 2)
             self.assertEqual(cmd_request([]), 2)
@@ -317,15 +317,18 @@ class VeyraCliTestCase(unittest.TestCase):
             execute.assert_called_once_with("/usr/bin/pkexec", ["pkexec", "--disable-internal-agent", *argv])
 
     def test_doctor_reports_quickshell_qt_compatibility(self) -> None:
-        qs = self.home_dir / "qs"
+        qs = self.home_dir / ("qs.cmd" if os.name == "nt" else "qs")
         for output, expected in (
             ("Qt: 6.12.1 (built against 6.12.1)", "[ok]   Quickshell matches Qt 6.12.1"),
             ("Qt: 6.12.1 (built against 6.12.0)", "[warn] Quickshell built against Qt 6.12.0, running Qt 6.12.1"),
             ("unknown", "[warn] Could not determine"),
         ):
             with self.subTest(output=output):
-                qs.write_text(f"#!/bin/sh\necho '{output}' >&2\n")
-                qs.chmod(0o755)
+                if os.name == "nt":
+                    qs.write_text(f"@echo off\r\necho {output} 1>&2\r\n")
+                else:
+                    qs.write_text(f"#!/bin/sh\necho '{output}' >&2\n")
+                    qs.chmod(0o755)
                 result = self.run_cli("doctor", extra_env={"PATH": str(self.home_dir)})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(expected, result.stdout)

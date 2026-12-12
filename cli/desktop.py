@@ -64,7 +64,7 @@ def sync_input_settings() -> None:
 def layout(settings: dict) -> str:
     desktop = settings.get("desktop", {})
     count = desktop.get("workspaces", 4)
-    if not isinstance(count, int) or not 1 <= count <= 9:
+    if type(count) is not int or not 1 <= count <= 9:
         count = 4
     center = desktop.get("center", "never")
     if center not in ("never", "always", "on-overflow"):

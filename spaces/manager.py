@@ -141,21 +141,7 @@ def create_space(
             }
         return result
 
-    rt_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if rt_dir != space_runtime_dir(space["name"]) or rt_dir.is_symlink():
-        raise SpaceError("Unexpected space runtime directory. Recreate this space.")
-    rt_dir.chmod(0o700)
-    (rt_dir / "sway.conf").write_text(
-        "xwayland disable\n"
-        "swaybg_command -\n"
-        "default_border none\n"
-        f"output * mode {int(space['width'])}x{int(space['height'])}\n"
-    )
-    for pattern in ("wayland-*", "sway-ipc.*.sock", "control.sock"):
-        for stale in rt_dir.glob(pattern):
-            if stale.is_socket():
-                stale.unlink()
-    Path(space["clipboard_file"]).touch(exist_ok=True)
+    prepare_runtime(space)
     atomic_write_json(state_path, space)
 
     if start:

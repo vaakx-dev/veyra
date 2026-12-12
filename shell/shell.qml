@@ -309,5 +309,6 @@ ShellRoot {
     IpcHandler {
         target: "lock"
         function lock(): void { lockscreen.lock() }
+        function status(): string { return lockscreen.secure ? "secure" : "unsecured" }
     }
 }

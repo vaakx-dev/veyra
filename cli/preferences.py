@@ -9,6 +9,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -54,9 +55,15 @@ def play_feedback() -> None:
 
 
 def inputs():
+    paths = list(Path("/sys/class/input").glob("event*"))
     flags = set()
-    for path in Path("/sys/class/input").glob("event*"):
-        flags.update(read("udevadm", "info", "-q", "property", "-p", str(path)).splitlines())
+    if paths:
+        with ThreadPoolExecutor(max_workers=min(8, len(paths))) as pool:
+            for output in pool.map(
+                lambda path: read("udevadm", "info", "-q", "property", "-p", str(path)),
+                paths,
+            ):
+                flags.update(output.splitlines())
     return {name: f"ID_INPUT_{name.upper()}=1" in flags for name in ("keyboard", "mouse", "touchpad")}
 
 
@@ -103,8 +110,12 @@ def profiles() -> list[dict[str, str]]:
 def network(uuid: str) -> dict[str, str]:
     profile = next(p for p in profiles() if p["uuid"] == uuid)
     fields = {k: v for k, v in NM_FIELDS.items() if k != "private" or profile["kind"] == "802-11-wireless"}
-    lines = run("nmcli", "-e", "no", "-g", ",".join(fields.values()), "connection", "show", "uuid", uuid)
-    return dict(zip(fields, lines.splitlines()), uuid=uuid)
+    output = run(
+        "nmcli", "-e", "no", "-g", ",".join(fields.values()), "connection", "show", "uuid", uuid, strip=False
+    )
+    lines = output.removesuffix("\n").split("\n") if output else []
+    values = lines + [""] * max(0, len(fields) - len(lines))
+    return dict(zip(fields, values), uuid=uuid)
 
 
 def change_network(uuid: str, key: str, value: str) -> None:
@@ -124,7 +135,10 @@ def change_network(uuid: str, key: str, value: str) -> None:
     if key in allowed and value in allowed[key]:
         params = [NM_FIELDS[key], value]
     elif key == "dns":
-        addresses = [str(ipaddress.IPv4Address(s.strip())) for s in value.split(",") if s.strip()]
+        try:
+            addresses = [str(ipaddress.IPv4Address(s.strip())) for s in value.split(",") if s.strip()]
+        except ValueError as exc:
+            raise ValueError("Enter valid comma-separated IPv4 DNS addresses") from exc
         params = ["ipv4.dns", ",".join(addresses), "ipv4.ignore-auto-dns", "yes" if addresses else "no"]
     elif key == "ip":
         if not value:
@@ -133,26 +147,36 @@ def change_network(uuid: str, key: str, value: str) -> None:
             address, _, gateway = value.partition(",")
             if "/" not in address:
                 raise ValueError("Include a prefix, for example 192.168.1.20/24")
+            try:
+                parsed_address = str(ipaddress.IPv4Interface(address.strip()))
+            except ValueError as exc:
+                raise ValueError("Enter a valid IPv4 address with prefix, for example 192.168.1.20/24") from exc
+            try:
+                parsed_gateway = str(ipaddress.IPv4Address(gateway.strip())) if gateway.strip() else ""
+            except ValueError as exc:
+                raise ValueError("Enter a valid IPv4 gateway address") from exc
             params = [
                 "ipv4.method",
                 "manual",
                 "ipv4.addresses",
-                str(ipaddress.IPv4Interface(address.strip())),
+                parsed_address,
                 "ipv4.gateway",
-                str(ipaddress.IPv4Address(gateway.strip())) if gateway.strip() else "",
+                parsed_gateway,
             ]
     else:
         raise ValueError("Unsupported network change")
     run("nmcli", "connection", "modify", "uuid", uuid, *params)
 
 
+def read_schema(schema: tuple[str, str]) -> str | None:
+    if read("gsettings", "writable", *schema) == "true":
+        return read("gsettings", "get", *schema).strip("'")
+    return None
+
+
 def capabilities() -> dict:
-    caps = inputs()
-    caps["camera"] = any(Path("/sys/class/video4linux").glob("video*"))
-    caps["gio"] = bool(shutil.which("gio"))
-    caps["region"] = os.getenv("LC_TIME") or os.getenv("LANG", "")
-    caps["language"] = os.getenv("LANG", "")
-    for cmd in (
+    search_path = os.getenv("PATH", "") + ":" + str(Path.home() / ".local/bin")
+    cmds = (
         "nmcli",
         "swayidle",
         "cliphist",
@@ -165,44 +189,68 @@ def capabilities() -> dict:
         "timedatectl",
         "wlsunset",
         "brightnessctl",
-    ):
-        caps[cmd] = bool(
-            shutil.which(cmd, path=os.getenv("PATH", "") + ":" + str(Path.home() / ".local/bin"))
-        )
-    caps["thresholds"] = thresholds() if shutil.which("pkexec") else {}
-    caps["lid"] = bool(
-        shutil.which("systemd-inhibit") and list(Path("/proc/acpi/button/lid").glob("*/state"))
     )
-    caps["suspend"] = '"yes"' in read(
-        "busctl",
-        "call",
-        "org.freedesktop.login1",
-        "/org/freedesktop/login1",
-        "org.freedesktop.login1.Manager",
-        "CanSuspend",
-    )
-    caps["profiles"] = bool(
-        read("busctl", "get-property", PROFILE_BUS, PROFILE_PATH, PROFILE_BUS, "ActiveProfile")
-    )
-    caps["hostname"] = read("hostnamectl", "--static")
-    caps["timezone"] = read("timedatectl", "show", "-p", "Timezone", "--value")
-    caps["ntp"] = read("timedatectl", "show", "-p", "NTP", "--value")
-    caps["locales"] = [
-        v for v in read("locale", "-a").splitlines() if v.lower().endswith("utf8") and v != "C.utf8"
-    ]
-    caps["snapshots"] = [
-        c for c in ("root", "home") if read("snapper", "-c", c, "list", "--columns", "number")
-    ]
-    caps["apps"] = profiles() if caps["nmcli"] else []
-    caps["schemas"] = {}
-    for key, schema in SCHEMAS.items():
-        if read("gsettings", "writable", *schema) == "true":
-            value = read("gsettings", "get", *schema).strip("'")
-            caps["schemas"][key] = value
+    has_cmd = {cmd: bool(shutil.which(cmd, path=search_path)) for cmd in cmds}
+    has_gsettings = bool(shutil.which("gsettings"))
+    has_snapper = bool(shutil.which("snapper"))
+    schema_targets = dict(SCHEMAS)
     if "GNOME" in os.getenv("XDG_CURRENT_DESKTOP", ""):
         for key in ("stickykeys-enable", "slowkeys-enable"):
-            if read("gsettings", "writable", "org.gnome.desktop.a11y.keyboard", key) == "true":
-                caps["schemas"][key] = read("gsettings", "get", "org.gnome.desktop.a11y.keyboard", key)
+            schema_targets[key] = ("org.gnome.desktop.a11y.keyboard", key)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        input_future = pool.submit(inputs)
+        suspend_future = pool.submit(
+            read,
+            "busctl",
+            "call",
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "CanSuspend",
+        )
+        profiles_future = pool.submit(
+            read, "busctl", "get-property", PROFILE_BUS, PROFILE_PATH, PROFILE_BUS, "ActiveProfile"
+        )
+        hostname_future = pool.submit(read, "hostnamectl", "--static")
+        timezone_future = pool.submit(read, "timedatectl", "show", "-p", "Timezone", "--value")
+        ntp_future = pool.submit(read, "timedatectl", "show", "-p", "NTP", "--value")
+        locales_future = pool.submit(read, "locale", "-a")
+        snapshot_futures = (
+            {c: pool.submit(read, "snapper", "-c", c, "list", "--columns", "number") for c in ("root", "home")}
+            if has_snapper
+            else {}
+        )
+        connections_future = pool.submit(profiles) if has_cmd["nmcli"] else None
+        schema_futures = (
+            {key: pool.submit(read_schema, schema) for key, schema in schema_targets.items()}
+            if has_gsettings
+            else {}
+        )
+
+        caps = input_future.result()
+        caps["camera"] = any(Path("/sys/class/video4linux").glob("video*"))
+        caps["gio"] = bool(shutil.which("gio"))
+        caps["region"] = os.getenv("LC_TIME") or os.getenv("LANG", "")
+        caps["language"] = os.getenv("LANG", "")
+        caps.update(has_cmd)
+        caps["thresholds"] = thresholds() if shutil.which("pkexec") else {}
+        caps["lid"] = bool(
+            shutil.which("systemd-inhibit") and list(Path("/proc/acpi/button/lid").glob("*/state"))
+        )
+        caps["suspend"] = '"yes"' in suspend_future.result()
+        caps["profiles"] = bool(profiles_future.result())
+        caps["hostname"] = hostname_future.result()
+        caps["timezone"] = timezone_future.result()
+        caps["ntp"] = ntp_future.result()
+        caps["locales"] = [
+            v for v in locales_future.result().splitlines() if v.lower().endswith("utf8") and v != "C.utf8"
+        ]
+        caps["snapshots"] = [c for c, fut in snapshot_futures.items() if fut.result()]
+        caps["connections"] = connections_future.result() if connections_future else []
+        caps["schemas"] = {
+            key: value for key, fut in schema_futures.items() if (value := fut.result()) is not None
+        }
     return caps
 
 
@@ -217,7 +265,11 @@ def system_change(key: str, value: str) -> None:
             if not re.fullmatch(r"[a-zA-Z0-9.-]+", value):
                 raise ValueError("Enter a hostname")
         elif key == "proxyPort":
-            if not 1 <= int(value) <= 65535:
+            try:
+                port = int(value)
+            except ValueError as exc:
+                raise ValueError("Enter a valid port") from exc
+            if not 1 <= port <= 65535:
                 raise ValueError("Enter a valid port")
         elif key == "proxyUrl":
             if urlsplit(value).scheme not in ("http", "https"):

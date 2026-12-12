@@ -2,8 +2,8 @@ import os
 import subprocess
 
 
-def run(*args: str, timeout: int = 6, data: str | None = None) -> str:
-    return subprocess.run(
+def run(*args: str, timeout: int = 6, data: str | None = None, strip: bool = True) -> str:
+    output = subprocess.run(
         args,
         check=True,
         timeout=timeout,
@@ -11,7 +11,8 @@ def run(*args: str, timeout: int = 6, data: str | None = None) -> str:
         capture_output=True,
         input=data,
         env=dict(os.environ, LC_ALL="C"),
-    ).stdout.strip()
+    ).stdout
+    return output.strip() if strip else output
 
 
 def read(*args: str) -> str:

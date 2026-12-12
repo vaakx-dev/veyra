@@ -11,6 +11,7 @@ Scope {
 
     property string preview: ""
     property bool locked: false
+    readonly property bool secure: locked && sessionLock.secure
     property bool authenticating: false
     property string passwordBuffer: ""
     property string errorMessage: ""

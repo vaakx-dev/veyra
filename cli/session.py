@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import shutil
@@ -12,9 +11,10 @@ import time
 from pathlib import Path
 
 from cli.paths import (
+    REPO_ROOT,
     atomic_write_json,
     load_json,
-    load_user_override,
+    load_resolved,
     user_config_dir,
     user_home,
 )
@@ -74,8 +74,11 @@ def startup(settings: dict, state: dict) -> None:
             subprocess.Popen(["gio", "launch", str(path)])
 
 
-def snapshot(config: str, keep: int) -> None:
+def snapshot(config: str) -> None:
     run("snapper", "-c", config, "create", "--description", AUTO, timeout=90)
+
+
+def prune_snapshots(config: str, keep: int) -> None:
     if keep not in (5, 10, 20, 50):
         return
     listing = json.loads(run("snapper", "--jsonout", "-c", config, "list", "--columns", "number,description"))
@@ -93,18 +96,18 @@ def housekeeping(settings: dict, state: dict, now: float) -> None:
 
     def due(key, period):
         interval = PERIODS.get(period)
-        if not interval or now - state.get(key, 0) < interval:
-            return False
-        state[key] = now
-        return True
+        return bool(interval and now - state.get(key, 0) >= interval)
 
-    def attempt(task, action):
+    def attempt(task, action, *args):
         try:
-            action()
+            action(*args)
             state.pop(task + "Error", None)
+            return True
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            if not state.get(task + "Error"):
+                notify("Couldn’t complete " + task)
             state[task + "Error"] = True
-            notify("Couldn’t complete " + task)
+            return False
 
     def check():
         result = subprocess.run(["checkupdates"], capture_output=True, text=True, timeout=150, check=False)
@@ -115,14 +118,31 @@ def housekeeping(settings: dict, state: dict, now: float) -> None:
         if count and prefs.get("notify", True):
             notify(f"{count} package updates available")
 
-    if due("check", prefs.get("updates")):
-        attempt("update check", check)
+    if due("check", prefs.get("updates")) and attempt("update check", check):
+        state["check"] = now
     for config in ("root", "home"):
-        if due(config, prefs.get(config)):
-            attempt(config + " snapshot", lambda config=config: snapshot(config, prefs.get("keep", 10)))
+        period = prefs.get(config)
+        retry = config + "PruneRetry"
+        if period not in PERIODS:
+            state.pop(retry, None)
+            continue
+        if due(config, period):
+            if not attempt(config + " snapshot", snapshot, config):
+                continue
+            state[config] = now
+        elif retry not in state or now < state[retry]:
+            continue
+        if attempt(config + " cleanup", prune_snapshots, config, prefs.get("keep", 10)):
+            state.pop(retry, None)
+        else:
+            state[retry] = now + 300
     days = prefs.get("trash", 0)
-    if days in (30, 90) and due("trash", "Daily"):
-        attempt("Trash cleanup", lambda: run("trash-empty", str(days), timeout=120))
+    if (
+        days in (30, 90)
+        and due("trash", "Daily")
+        and attempt("Trash cleanup", lambda: run("trash-empty", str(days), timeout=120))
+    ):
+        state["trash"] = now
     if prefs.get("diagnostics"):
         state["lastRun"] = int(now)
         state["errors"] = sum(key.endswith("Error") for key in state)
@@ -171,7 +191,7 @@ def session_commands(config: dict) -> dict[str, list[str] | None]:
             "--what=handle-lid-switch",
             "--who=Veyra",
             "--why=User lid preferences",
-            "veyra",
+            str(REPO_ROOT / "cli/veyra"),
             "session",
             "lid",
             lid,
@@ -213,7 +233,7 @@ def supervise() -> None:
                 stamp = 0
             if stamp != last:
                 with contextlib.suppress(OSError, ValueError):
-                    config = load_user_override("config.json")
+                    config = load_resolved("config.json")
                 first = last is None
                 last = stamp
                 next_check = 0
@@ -239,24 +259,43 @@ def supervise() -> None:
             read("cliphist", "wipe")
 
 
+def handle_lid_close(action: str) -> None:
+    try:
+        run("qs", "-c", "veyra", "ipc", "call", "lock", "lock")
+        if action != "Suspend":
+            return
+        for _ in range(20):
+            if run("qs", "-c", "veyra", "ipc", "call", "lock", "status", timeout=1) == "secure":
+                run("systemctl", "suspend", timeout=120)
+                return
+            time.sleep(0.1)
+    except (OSError, subprocess.SubprocessError):
+        return
+
+
 def cmd_session(args: list[str]) -> int:
     if os.getenv("VEYRA_SPACE") or not os.getenv("WAYLAND_DISPLAY"):
         return 0
     if len(args) == 2 and args[0] == "lid" and args[1] in LID_ACTIONS:
-        path = next(Path("/proc/acpi/button/lid").glob("*/state"))
+        path = next(Path("/proc/acpi/button/lid").glob("*/state"), None)
+        if path is None:
+            return 0
         was_open = False
         parent = os.getppid()
         while parent == os.getppid():
-            opened = "open" in path.read_text()
+            try:
+                opened = "open" in path.read_text()
+            except OSError:
+                return 0
             if was_open and not opened and args[1] != "Ignore":
-                run("qs", "-c", "veyra", "ipc", "call", "lock", "lock")
-                if args[1] == "Suspend":
-                    run("systemctl", "suspend", timeout=120)
+                handle_lid_close(args[1])
             was_open = opened
             time.sleep(0.5)
         return 0
     if args:
         return 1
+    import fcntl
+
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGHUP, lambda *_: sys.exit(0))
     with (Path(os.environ["XDG_RUNTIME_DIR"]) / "veyra-session.lock").open("w") as lock:

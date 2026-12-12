@@ -51,9 +51,10 @@ ISOLATION_STRIP_KEYS: tuple[str, ...] = (
     "I3SOCK",
 )
 
-def isolated_environment(base: dict[str,str] | None = None) -> dict[str,str]:
+
+def isolated_environment(base: dict[str, str] | None = None) -> dict[str, str]:
     source = os.environ if base is None else base
-    return {key: value for key,value in source.items() if key not in ISOLATION_STRIP_KEYS}
+    return {key: value for key, value in source.items() if key not in ISOLATION_STRIP_KEYS}
 
 
 def utc_now() -> str:
