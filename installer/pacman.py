@@ -148,8 +148,10 @@ def _run_pacman_with_retry(
     packages: list[str],
     progress_cb: ProgressCallback | None = None,
     timeout: float | None = None,
+    needed: bool = True,
 ) -> None:
-    cmd = ["arch-chroot", mount_root, "pacman", "-Sy", "--needed", "--noconfirm", *packages]
+    flags = ["-Sy", "--needed", "--noconfirm"] if needed else ["-Sy", "--noconfirm"]
+    cmd = ["arch-chroot", mount_root, "pacman", *flags, *packages]
     try:
         _run_logged(cmd, progress_cb=progress_cb, timeout=timeout)
     except RuntimeError:

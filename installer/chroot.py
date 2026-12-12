@@ -25,8 +25,22 @@ def render_greetd_config() -> str:
         "vt = 1\n"
         "\n"
         "[default_session]\n"
-        'command = "niri -c /etc/greetd/niri.kdl -- quickshell -p /opt/veyra/shell/Greeter.qml"\n'
+        "command = \"sh -c 'exec niri -c /etc/greetd/niri.kdl -- quickshell -p /opt/veyra/shell/Greeter.qml >/dev/null 2>&1'\"\n"
         'user = "greeter"\n'
+    )
+
+
+def render_greetd_service_dropin() -> str:
+    return (
+        "[Unit]\n"
+        "Conflicts=getty@tty1.service\n"
+        "\n"
+        "[Service]\n"
+        "StandardOutput=null\n"
+        "StandardError=journal\n"
+        "TTYReset=no\n"
+        "TTYVHangup=no\n"
+        "TTYVTDisallocate=no\n"
     )
 
 
@@ -34,7 +48,7 @@ def render_greeter_niri_config() -> str:
     return (
         "layout {\n"
         "    gaps 0\n"
-        '    background-color "#141414"\n'
+        '    background-color "#09090b"\n'
         "    focus-ring { off; }\n"
         "    border { off; }\n"
         "}\n"

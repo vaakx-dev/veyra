@@ -73,15 +73,34 @@ def _extract_disk_and_part(efi_partition: str) -> tuple[str, str]:
     return efi_partition, "1"
 
 
+def _resolve_microcode_image(
+    microcode_image: str | None,
+    boot_root: Path | None = None,
+) -> str | None:
+    if not microcode_image:
+        return None
+    clean_name = microcode_image.replace("\\", "/").lstrip("/")
+    if not clean_name:
+        return None
+    if boot_root is not None and not (boot_root / clean_name).is_file():
+        return None
+    return clean_name
+
+
 def generate_limine_conf(
     root_uuid: str,
     microcode_image: str | None = None,
     kernel_params: tuple[str, ...] = (),
     other_entries: tuple[BootEntry, ...] = (),
     timeout: int = 5,
+    boot_root: Path | None = None,
 ) -> str:
+    resolved_microcode = _resolve_microcode_image(microcode_image, boot_root=boot_root)
     extra = " ".join(param for param in kernel_params if param).strip()
-    base_cmdline = f"root=UUID={root_uuid} rootflags=subvol=@ rw quiet"
+    base_cmdline = (
+        f"root=UUID={root_uuid} rootflags=subvol=@ rw "
+        "quiet loglevel=3 rd.udev.log_level=3 vt.global_cursor_default=0"
+    )
     fallback_cmdline = f"root=UUID={root_uuid} rootflags=subvol=@ rw"
     if extra:
         base_cmdline = f"{base_cmdline} {extra}"
@@ -96,8 +115,8 @@ def generate_limine_conf(
         "    protocol: linux",
         "    kernel_path: boot():/vmlinuz-linux",
     ]
-    if microcode_image:
-        lines.append(f"    module_path: boot():/{microcode_image}")
+    if resolved_microcode:
+        lines.append(f"    module_path: boot():/{resolved_microcode}")
     lines.extend(
         [
             "    module_path: boot():/initramfs-linux.img",
@@ -108,8 +127,8 @@ def generate_limine_conf(
             "    kernel_path: boot():/vmlinuz-linux",
         ]
     )
-    if microcode_image:
-        lines.append(f"    module_path: boot():/{microcode_image}")
+    if resolved_microcode:
+        lines.append(f"    module_path: boot():/{resolved_microcode}")
     lines.extend(
         [
             "    module_path: boot():/initramfs-linux-fallback.img",
@@ -137,9 +156,12 @@ def generate_limine_snapper_sync_script(
     kernel_params: tuple[str, ...] = (),
 ) -> str:
     extra = " ".join(param for param in kernel_params if param).strip()
+    clean_ucode = _resolve_microcode_image(microcode_image)
     microcode_line = (
-        f'      printf "        module_path: boot():/{microcode_image}\\n"\n'
-        if microcode_image
+        f'      if [[ -f "/boot/{clean_ucode}" ]]; then\n'
+        f'        printf "        module_path: boot():/{clean_ucode}\\n"\n'
+        "      fi\n"
+        if clean_ucode
         else ""
     )
     extra_suffix = f" {extra}" if extra else ""
@@ -207,20 +229,23 @@ def build_bootloader_config(
     is_uefi: bool | None = None,
     mode: str = "dual-boot",
     target_disk: str = "",
+    boot_root: Path | None = None,
 ) -> BootloaderConfig:
     mount_base = mount_root.rstrip("/") or "/mnt"
     uefi_enabled = Path("/sys/firmware/efi").is_dir() if is_uefi is None else bool(is_uefi)
     other_entries = detect_esp_bootloaders(esp_root=esp_root, existing_paths=existing_esp_paths)
+    effective_boot_root = boot_root if boot_root is not None else esp_root
+    resolved_microcode = _resolve_microcode_image(microcode_image, boot_root=effective_boot_root)
     limine_conf = generate_limine_conf(
         root_uuid=root_uuid,
-        microcode_image=microcode_image,
+        microcode_image=resolved_microcode,
         kernel_params=kernel_params,
         other_entries=other_entries,
         timeout=timeout,
     )
     snapper_sync_script = generate_limine_snapper_sync_script(
         root_uuid=root_uuid,
-        microcode_image=microcode_image,
+        microcode_image=resolved_microcode,
         kernel_params=kernel_params,
     )
     pacman_hook = generate_limine_pacman_hook()

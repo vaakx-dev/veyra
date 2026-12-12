@@ -112,6 +112,7 @@ Singleton {
         id: userFile
         path: cfg.userPath
         watchChanges: true
+        printErrors: false
         onFileChanged: reload()
         onLoaded: {
             try {

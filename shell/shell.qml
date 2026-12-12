@@ -7,9 +7,30 @@ import "./components"
 ShellRoot {
     id: root
 
+    property bool barVisible: Config.barEnabled
+
+    function toggleBar() {
+        barVisible = !barVisible
+    }
+
+    function showBar() {
+        barVisible = true
+    }
+
+    function hideBar() {
+        barVisible = false
+    }
+
+    Connections {
+        target: Config
+        function onBarEnabledChanged() {
+            root.barVisible = Config.barEnabled
+        }
+    }
+
     Bar {
         id: bar
-        visible: Config.barEnabled
+        visible: root.barVisible
         onToggleLauncher: launcher.toggle()
         onToggleSpaces: spaceSwitcher.toggle()
         onToggleSettings: settingsPanel.toggle()
@@ -18,6 +39,28 @@ ShellRoot {
 
     Launcher {
         id: launcher
+    }
+
+    CommandPalette {
+        id: commandPalette
+        onTriggerLauncher: launcher.toggle()
+        onTriggerKeys: keybindingsOverlay.open()
+        onTriggerToggleBar: root.toggleBar()
+        onTriggerSettings: settingsPanel.toggle()
+        onTriggerSpaces: spaceSwitcher.toggle()
+        onClearNotifications: notifications.clear()
+        onTriggerLock: lockscreen.lock()
+    }
+
+    KeybindingsOverlay {
+        id: keybindingsOverlay
+        onTriggerLauncher: launcher.toggle()
+        onTriggerPalette: commandPalette.toggle()
+        onTriggerSettings: settingsPanel.toggle()
+        onTriggerSpaces: spaceSwitcher.toggle()
+        onTriggerToggleBar: root.toggleBar()
+        onClearNotifications: notifications.clear()
+        onTriggerLock: lockscreen.lock()
     }
 
     Notifications {
@@ -46,6 +89,27 @@ ShellRoot {
     IpcHandler {
         target: "launcher"
         function toggle(): void { launcher.toggle() }
+    }
+
+    IpcHandler {
+        target: "palette"
+        function toggle(): void { commandPalette.toggle() }
+        function open(): void { commandPalette.open() }
+        function close(): void { commandPalette.close() }
+    }
+
+    IpcHandler {
+        target: "keys"
+        function toggle(): void { keybindingsOverlay.toggle() }
+        function open(): void { keybindingsOverlay.open() }
+        function close(): void { keybindingsOverlay.close() }
+    }
+
+    IpcHandler {
+        target: "bar"
+        function toggle(): void { root.toggleBar() }
+        function show(): void { root.showBar() }
+        function hide(): void { root.hideBar() }
     }
 
     IpcHandler {

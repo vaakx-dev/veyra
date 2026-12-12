@@ -144,7 +144,7 @@ def cmd_lock(args: list[str]) -> int:
     if not shutil.which("qs"):
         print("Error: 'qs' (Quickshell) not found in PATH.", file=sys.stderr)
         return 1
-    proc = subprocess.run(["qs", "ipc", "call", "lock", "lock"], check=False)
+    proc = subprocess.run(["qs", "-c", "veyra", "ipc", "call", "lock", "lock"], check=False)
     return proc.returncode
 
 

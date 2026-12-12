@@ -19,21 +19,21 @@ REPO_AGENTS_SKILLS_DIR = REPO_AGENTS_DIR / "skills"
 def user_home() -> Path:
     home = os.environ.get("HOME")
     if home:
-        return Path(home)
+        return Path(home).expanduser()
     return Path.home()
 
 
 def xdg_config_home() -> Path:
     xdg = os.environ.get("XDG_CONFIG_HOME")
     if xdg:
-        return Path(xdg)
+        return Path(xdg).expanduser()
     return user_home() / ".config"
 
 
 def user_config_dir() -> Path:
     override = os.environ.get("VEYRA_CONFIG_DIR")
     if override:
-        return Path(override)
+        return Path(override).expanduser()
     return xdg_config_home() / "veyra"
 
 

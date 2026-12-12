@@ -22,6 +22,7 @@ from installer.chroot import (
     configure_mkinitcpio_fast_compression,
     enable_locale_in_gen,
     render_greetd_config,
+    render_greetd_service_dropin,
     render_greeter_niri_config,
     set_chroot_passwords,
     strip_fstab_subvolid,
@@ -123,20 +124,6 @@ def execute_install_plan(
             dry_run=False,
             override=plan.get("_root_uuid_override"),
         )
-        esp_paths_override = plan.get("_esp_paths_override")
-        bootloader = build_bootloader_config(
-            root_uuid=real_uuid,
-            efi_partition=disk_plan.efi_partition,
-            mount_root=mount_root,
-            microcode_image=hw.microcode_image,
-            kernel_params=hw.kernel_params,
-            esp_root=Path(f"{mount_root}/boot") if esp_paths_override is None else None,
-            existing_esp_paths=esp_paths_override,
-            is_uefi=hw.is_uefi,
-            mode=disk_plan.mode,
-            target_disk=disk_plan.target_disk,
-        )
-        _apply_bootloader_to_plan(plan, bootloader)
         _emit(progress_cb, {"type": "log", "line": f"Detected root Btrfs UUID: {real_uuid}"})
         _emit_step(progress_cb, 1, "done")
 
@@ -183,6 +170,31 @@ def execute_install_plan(
         _emit_step(progress_cb, 3, "done")
 
         _emit_step(progress_cb, 4, "running")
+        esp_paths_override = plan.get("_esp_paths_override")
+        boot_root = Path(f"{mount_root}/boot")
+        if hw.microcode_image and not (boot_root / hw.microcode_image).is_file():
+            _emit(
+                progress_cb,
+                {
+                    "type": "log",
+                    "line": f"Microcode image {hw.microcode_image} not found in {boot_root}; omitting from limine.conf",
+                },
+            )
+        bootloader = build_bootloader_config(
+            root_uuid=real_uuid,
+            efi_partition=disk_plan.efi_partition,
+            mount_root=mount_root,
+            microcode_image=hw.microcode_image,
+            kernel_params=hw.kernel_params,
+            esp_root=boot_root if esp_paths_override is None else None,
+            existing_esp_paths=esp_paths_override,
+            is_uefi=hw.is_uefi,
+            mode=disk_plan.mode,
+            target_disk=disk_plan.target_disk,
+            boot_root=boot_root,
+        )
+        _apply_bootloader_to_plan(plan, bootloader)
+
         for file_path, content in plan["files_to_write"].items():
             target = Path(file_path)
             target.parent.mkdir(parents=True, exist_ok=True)

@@ -1,6 +1,6 @@
 layout {
     gaps 0
-    background-color "#141414"
+    background-color "#09090b"
     focus-ring { off; }
     border { off; }
 }

@@ -24,15 +24,23 @@ ShellRoot {
         property string currentTime: Qt.formatTime(new Date(), "HH:mm")
         property string currentDate: Qt.formatDate(new Date(), "dddd, d MMMM")
 
+        function activeUsername() {
+            return auth.users.length > 0 ? auth.selectedUser : userField.text
+        }
+
+        function firstFocusItem() {
+            return auth.users.length > 0 ? passField.inputItem : userField.inputItem
+        }
+
         Components.GreeterAuth {
             id: auth
             onClearPasswordRequested: passField.setText("")
-            onFocusPasswordRequested: passField.inputItem.forceActiveFocus()
-            onFocusUsernameRequested: userField.inputItem.forceActiveFocus()
+            onFocusPasswordRequested: Qt.callLater(function() { passField.inputItem.forceActiveFocus() })
+            onFocusUsernameRequested: Qt.callLater(function() { userField.inputItem.forceActiveFocus() })
         }
 
         Component.onCompleted: {
-            Qt.callLater(function() { userField.inputItem.forceActiveFocus() })
+            Qt.callLater(function() { greeterWindow.firstFocusItem().forceActiveFocus() })
         }
 
         Timer {
@@ -55,14 +63,14 @@ ShellRoot {
                     auth.toggleRescueMode()
                     event.accepted = true
                 } else if (event.key === Qt.Key_Escape) {
-                    auth.cancelAuth(userField.text.trim().length > 0)
+                    auth.cancelAuth(greeterWindow.activeUsername().trim().length > 0)
                     event.accepted = true
                 }
             }
 
             ColumnLayout {
                 anchors.centerIn: parent
-                width: 360
+                width: 340
                 spacing: 20
 
                 ColumnLayout {
@@ -90,7 +98,7 @@ ShellRoot {
 
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: formCol.implicitHeight + 48
+                    implicitHeight: formCol.implicitHeight + 40
                     radius: Theme.radius
                     color: Theme.surface
                     border.color: Theme.border
@@ -99,37 +107,70 @@ ShellRoot {
                     ColumnLayout {
                         id: formCol
                         anchors.fill: parent
-                        anchors.margins: 24
+                        anchors.margins: 20
                         spacing: 12
 
-                        RowLayout {
+                        Text {
                             Layout.fillWidth: true
-                            spacing: Theme.gap
+                            visible: auth.users.length === 1
+                            text: auth.selectedUser
+                            color: Theme.fg
+                            font.family: Theme.fontSans
+                            font.pixelSize: Theme.sizeLg
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
+                        }
 
-                            Text {
-                                text: "Veyra"
-                                color: Theme.fg
-                                font.family: Theme.fontSans
-                                font.pixelSize: Theme.sizeLg
-                                font.weight: Font.DemiBold
-                            }
+                        Flow {
+                            Layout.fillWidth: true
+                            visible: auth.users.length > 1
+                            spacing: 6
 
-                            Item { Layout.fillWidth: true }
+                            Repeater {
+                                model: auth.users
 
-                            Text {
-                                visible: Config.greeterShowHostname && auth.hostname.length > 0
-                                text: auth.hostname
-                                color: Theme.fgMuted
-                                font.family: Theme.fontMono
-                                font.pixelSize: Theme.sizeXs
+                                Rectangle {
+                                    id: userPill
+                                    required property var modelData
+                                    readonly property bool selected: auth.selectedUser === modelData.username
+                                    implicitWidth: pillLabel.implicitWidth + 20
+                                    height: 28
+                                    radius: Theme.radiusControl
+                                    color: selected
+                                        ? Theme.surfaceAlt
+                                        : (pillArea.containsMouse ? Theme.surfaceHover : "transparent")
+                                    border.color: selected ? Theme.borderFocus : Theme.border
+                                    border.width: Theme.borderWidth
+
+                                    Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
+
+                                    Text {
+                                        id: pillLabel
+                                        anchors.centerIn: parent
+                                        text: userPill.modelData.username
+                                        color: userPill.selected ? Theme.fg : Theme.fgMuted
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.sizeSm
+                                        font.weight: userPill.selected ? Font.Medium : Font.Normal
+                                    }
+
+                                    MouseArea {
+                                        id: pillArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: auth.selectUser(userPill.modelData.username)
+                                    }
+                                }
                             }
                         }
 
                         Ui.TextField {
                             id: userField
+                            visible: auth.users.length === 0
                             showHeader: false
                             placeholder: "Username"
-                            value: Quickshell.env("USER") || ""
+                            value: ""
                             fieldHeight: 36
                             fillColor: Theme.surfaceAlt
                             idleBorderColor: "transparent"
@@ -150,11 +191,11 @@ ShellRoot {
                             hasError: auth.statusError
                             inputEnabled: !auth.authenticating || auth.awaitingResponse
                             tabTarget: signInButton
-                            backtabTarget: userField.inputItem
+                            backtabTarget: auth.users.length === 0 ? userField.inputItem : (Config.greeterShowPowerActions ? poweroffButton : rescueToggle)
                             onEdited: function(nextText) {
                                 if (nextText.length > 0) auth.clearError()
                             }
-                            onAccepted: auth.submitLogin(userField.text, passField.text)
+                            onAccepted: auth.submitLogin(greeterWindow.activeUsername(), passField.text)
                         }
 
                         Ui.Button {
@@ -166,7 +207,7 @@ ShellRoot {
                             enabled: !(auth.authenticating && !auth.awaitingResponse)
                             KeyNavigation.tab: rescueToggle
                             KeyNavigation.backtab: passField.inputItem
-                            onClicked: auth.submitLogin(userField.text, passField.text)
+                            onClicked: auth.submitLogin(greeterWindow.activeUsername(), passField.text)
                         }
 
                         Text {
@@ -198,7 +239,7 @@ ShellRoot {
                     : (auth.rescueMode ? Theme.border : "transparent")
                 border.width: Theme.borderWidth
                 activeFocusOnTab: true
-                KeyNavigation.tab: Config.greeterShowPowerActions ? rebootButton : userField.inputItem
+                KeyNavigation.tab: Config.greeterShowPowerActions ? rebootButton : greeterWindow.firstFocusItem()
                 KeyNavigation.backtab: signInButton
 
                 Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
@@ -260,7 +301,7 @@ ShellRoot {
                     variant: "ghost"
                     compact: true
                     text: "Power off"
-                    KeyNavigation.tab: userField.inputItem
+                    KeyNavigation.tab: greeterWindow.firstFocusItem()
                     KeyNavigation.backtab: rebootButton
                     onClicked: Quickshell.execDetached(["systemctl", "poweroff"])
                 }

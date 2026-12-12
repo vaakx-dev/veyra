@@ -295,7 +295,7 @@ class TestBootloader(unittest.TestCase):
         self.assertIn("module_path: boot():/amd-ucode.img", conf)
         self.assertIn("module_path: boot():/initramfs-linux.img", conf)
         self.assertIn(
-            "cmdline: root=UUID=11111111-2222-3333-4444-555555555555 rootflags=subvol=@ rw quiet nvidia-drm.modeset=1",
+            "cmdline: root=UUID=11111111-2222-3333-4444-555555555555 rootflags=subvol=@ rw quiet loglevel=3 rd.udev.log_level=3 vt.global_cursor_default=0 nvidia-drm.modeset=1",
             conf,
         )
         self.assertNotIn("Rollback Template", conf)
@@ -349,8 +349,63 @@ class TestBootloader(unittest.TestCase):
         )
         self.assertTrue(sync.startswith("#!/usr/bin/env bash\n"))
         self.assertIn("/boot/limine/limine.conf", sync)
+        self.assertIn('if [[ -f "/boot/intel-ucode.img" ]]; then', sync)
         self.assertIn("subvol=@snapshots/%s/snapshot", sync)
         self.assertIn("limine-snapper-sync", uefi_full.pacman_hook)
+
+    def test_limine_conf_guards_microcode_on_boot_partition_existence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            boot_dir = Path(tmpdir) / "boot"
+            boot_dir.mkdir(parents=True)
+
+            missing_conf = generate_limine_conf(
+                root_uuid="11111111-2222-3333-4444-555555555555",
+                microcode_image="intel-ucode.img",
+                boot_root=boot_dir,
+            )
+            self.assertNotIn("intel-ucode.img", missing_conf)
+            self.assertIn("kernel_path: boot():/vmlinuz-linux", missing_conf)
+            self.assertIn("module_path: boot():/initramfs-linux.img", missing_conf)
+            self.assertIn("module_path: boot():/initramfs-linux-fallback.img", missing_conf)
+            self.assertIn(
+                "quiet loglevel=3 rd.udev.log_level=3 vt.global_cursor_default=0",
+                missing_conf,
+            )
+
+            missing_cfg = build_bootloader_config(
+                root_uuid="11111111-2222-3333-4444-555555555555",
+                efi_partition="/dev/sda1",
+                microcode_image="intel-ucode.img",
+                existing_esp_paths=[],
+                is_uefi=True,
+                mode="full-disk",
+                target_disk="/dev/sda",
+                boot_root=boot_dir,
+            )
+            self.assertNotIn("intel-ucode.img", missing_cfg.limine_conf)
+            self.assertNotIn("intel-ucode.img", missing_cfg.snapper_sync_script)
+
+            (boot_dir / "intel-ucode.img").write_bytes(b"ucode")
+
+            present_conf = generate_limine_conf(
+                root_uuid="11111111-2222-3333-4444-555555555555",
+                microcode_image="intel-ucode.img",
+                boot_root=boot_dir,
+            )
+            self.assertEqual(present_conf.count("module_path: boot():/intel-ucode.img"), 2)
+
+            present_cfg = build_bootloader_config(
+                root_uuid="11111111-2222-3333-4444-555555555555",
+                efi_partition="/dev/sda1",
+                microcode_image="intel-ucode.img",
+                existing_esp_paths=[],
+                is_uefi=True,
+                mode="full-disk",
+                target_disk="/dev/sda",
+                boot_root=boot_dir,
+            )
+            self.assertEqual(present_cfg.limine_conf.count("module_path: boot():/intel-ucode.img"), 2)
+            self.assertIn('if [[ -f "/boot/intel-ucode.img" ]]; then', present_cfg.snapper_sync_script)
 
 
 class TestInstallerHelpers(unittest.TestCase):
@@ -591,6 +646,43 @@ class TestInstallerHelpers(unittest.TestCase):
                 timeout=HARDWARE_PACMAN_TIMEOUT_SECONDS,
             )
             self.assertTrue(any(e.get("type") == "warn" and "timed out" in str(e.get("message", "")) for e in events))
+
+    def test_offline_install_reinstalls_missing_ucode_when_online(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mount_root = Path(tmpdir) / "mnt"
+            (mount_root / "etc" / "pacman.d" / "gnupg").mkdir(parents=True)
+            (mount_root / "etc" / "pacman.d" / "gnupg" / "pubring.gpg").write_bytes(b"pub")
+            (mount_root / "boot").mkdir(parents=True)
+            sfs_path = Path(tmpdir) / "airootfs.sfs"
+            sfs_path.write_bytes(b"sfs")
+            hw = detect_hardware(
+                cpuinfo_text="vendor_id : GenuineIntel\n",
+                lspci_text="00:02.0 VGA compatible controller: Intel UHD\n",
+                power_supply_entries=[],
+                backlight_entries=[],
+                is_uefi=True,
+            )
+            events: list[dict[str, object]] = []
+            with (
+                mock.patch("installer.offline._run_unsquashfs_with_progress"),
+                mock.patch("installer.offline._cleanup_live_iso_files"),
+                mock.patch("installer.offline._ensure_target_kernel_and_ucode"),
+                mock.patch("installer.offline._configure_target_pacman_conf"),
+                mock.patch("installer.offline._copy_host_pacman_keyring", return_value=True),
+                mock.patch("installer.offline._missing_pacman_packages", return_value=[]),
+                mock.patch("installer.offline._is_network_reachable", return_value=True),
+                mock.patch("installer.offline._ensure_mirrorlist"),
+                mock.patch("installer.offline._run_pacman_with_retry") as pacman_mock,
+            ):
+                _install_base_system_offline(str(mount_root), sfs_path, hw, progress_cb=events.append)
+
+            pacman_mock.assert_called_once_with(
+                str(mount_root),
+                ["intel-ucode"],
+                progress_cb=events.append,
+                timeout=HARDWARE_PACMAN_TIMEOUT_SECONDS,
+                needed=False,
+            )
 
     def test_unpack_progress_calculation_and_monitor(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -885,10 +977,20 @@ class TestInstallerEndToEnd(unittest.TestCase):
         self.assertIn("/mnt/boot/limine/limine.conf", plan["files_to_write"])
         self.assertIn("/mnt/etc/greetd/config.toml", plan["files_to_write"])
         self.assertIn("/mnt/etc/greetd/niri.kdl", plan["files_to_write"])
+        self.assertIn("/mnt/etc/systemd/system/greetd.service.d/quiet.conf", plan["files_to_write"])
         self.assertIn(
             "niri -c /etc/greetd/niri.kdl -- quickshell -p /opt/veyra/shell/Greeter.qml",
             plan["files_to_write"]["/mnt/etc/greetd/config.toml"],
         )
+        self.assertIn("skip-at-startup", plan["files_to_write"]["/mnt/etc/greetd/niri.kdl"])
+        self.assertIn("#09090b", plan["files_to_write"]["/mnt/etc/greetd/niri.kdl"])
+        quiet_dropin = plan["files_to_write"]["/mnt/etc/systemd/system/greetd.service.d/quiet.conf"]
+        self.assertIn("Conflicts=getty@tty1.service", quiet_dropin)
+        self.assertIn("StandardOutput=null", quiet_dropin)
+        self.assertIn("StandardError=journal", quiet_dropin)
+        self.assertIn("TTYReset=no", quiet_dropin)
+        self.assertIn("TTYVHangup=no", quiet_dropin)
+        self.assertIn("TTYVTDisallocate=no", quiet_dropin)
         self.assertIn("Windows Boot Manager", plan["bootloader"]["limine_conf"])
         self.assertIn("rootflags=subvol=@ rw", plan["bootloader"]["limine_conf"])
         self.assertNotIn("Rollback Template", plan["bootloader"]["limine_conf"])
@@ -1189,10 +1291,87 @@ class TestInstallerEndToEnd(unittest.TestCase):
             self.assertTrue(any(len(c) >= 3 and c[2] == "systemd-machine-id-setup" for c in recorded))
             self.assertEqual((mount_root / "boot" / "vmlinuz-linux").read_bytes(), b"vmlinuz")
             self.assertEqual((mount_root / "boot" / "intel-ucode.img").read_bytes(), b"ucode")
+            limine_conf = (mount_root / "boot" / "limine" / "limine.conf").read_text(encoding="utf-8")
+            self.assertIn("module_path: boot():/intel-ucode.img", limine_conf)
+            self.assertIn("quiet loglevel=3 rd.udev.log_level=3 vt.global_cursor_default=0", limine_conf)
             self.assertFalse((mount_root / "etc" / "mkinitcpio.conf.d" / "archiso.conf").exists())
             pacman_conf = (mount_root / "etc" / "pacman.conf").read_text(encoding="utf-8")
             self.assertNotIn("DisableDownloadTimeout", pacman_conf)
             self.assertIn("ParallelDownloads = 10", pacman_conf)
+
+    def test_execute_install_offline_omits_missing_ucode_from_limine_conf(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mount_root = Path(tmpdir) / "mnt"
+            bootmnt = Path(tmpdir) / "bootmnt"
+            sfs_path = bootmnt / "veyra" / "x86_64" / "airootfs.sfs"
+            sfs_path.parent.mkdir(parents=True)
+            sfs_path.write_bytes(b"sfs")
+
+            (mount_root / "etc").mkdir(parents=True)
+            (mount_root / "etc" / "locale.gen").write_text("#en_US.UTF-8 UTF-8\n", encoding="utf-8")
+            (mount_root / "etc" / "mkinitcpio.conf").write_text("MODULES=()\n", encoding="utf-8")
+            (mount_root / "etc" / "pacman.conf").write_text(
+                "[options]\nParallelDownloads = 5\n",
+                encoding="utf-8",
+            )
+            (mount_root / "usr" / "lib" / "modules" / "6.12.1-arch1-1").mkdir(parents=True)
+            (mount_root / "usr" / "lib" / "modules" / "6.12.1-arch1-1" / "vmlinuz").write_bytes(b"vmlinuz")
+
+            config = {
+                "mode": "full-disk",
+                "target_disk": "/dev/vda",
+                "mount_root": str(mount_root),
+                "hostname": "veyra-noucode",
+                "username": "alex",
+                "password": "pw",
+                "timezone": "UTC",
+                "locale": "en_US.UTF-8",
+                "keymap": "us",
+                "apps": [],
+                "hardware_probe": {
+                    "cpuinfo": "vendor_id : GenuineIntel\n",
+                    "lspci": "00:02.0 VGA compatible controller: Intel UHD\n",
+                    "power_supply": [],
+                    "backlight": [],
+                    "is_uefi": True,
+                },
+            }
+            plan = build_install_plan(config=config, repo_root=REPO_ROOT, dry_run=False)
+
+            def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+                if cmd and cmd[0] == "blkid":
+                    return subprocess.CompletedProcess(cmd, 0, stdout="11111111-2222-3333-4444-555555555555\n", stderr="")
+                if cmd and cmd[0] == "genfstab":
+                    return subprocess.CompletedProcess(
+                        cmd,
+                        0,
+                        stdout="UUID=11111111-2222-3333-4444-555555555555 / btrfs rw,subvol=/@ 0 0\n",
+                        stderr="",
+                    )
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            def fake_popen(cmd: list[str], **kwargs: object) -> mock.MagicMock:
+                proc = mock.MagicMock()
+                proc.stdout = io.StringIO("ok\n")
+                proc.wait.return_value = 0
+                return proc
+
+            with (
+                mock.patch("installer.veyra_install._run_preflight_checks"),
+                mock.patch("installer.veyra_install._find_live_squashfs", return_value=sfs_path),
+                mock.patch("installer.offline._is_network_reachable", return_value=False),
+                mock.patch("installer.offline.LIVE_BOOTMNT_ROOT", bootmnt),
+                mock.patch("installer.disk.subprocess.run", side_effect=fake_run),
+                mock.patch("installer.veyra_install.subprocess.run", side_effect=fake_run),
+                mock.patch("installer.veyra_install.subprocess.Popen", side_effect=fake_popen),
+            ):
+                execute_install_plan(plan, dry_run=False)
+
+            self.assertFalse((mount_root / "boot" / "intel-ucode.img").exists())
+            limine_conf = (mount_root / "boot" / "limine" / "limine.conf").read_text(encoding="utf-8")
+            self.assertNotIn("intel-ucode.img", limine_conf)
+            self.assertIn("kernel_path: boot():/vmlinuz-linux", limine_conf)
+            self.assertIn("module_path: boot():/initramfs-linux.img", limine_conf)
 
     def test_plain_tui_wizard_fallback(self) -> None:
         answers = iter(

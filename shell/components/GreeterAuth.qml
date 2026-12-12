@@ -8,7 +8,9 @@ Item {
     id: auth
     visible: false
 
-    property string hostname: Quickshell.env("HOSTNAME") || "veyra"
+    property var users: []
+    property string selectedUser: ""
+    property bool usersLoaded: false
     property string statusMessage: ""
     property bool statusError: false
     property bool authenticating: false
@@ -21,13 +23,55 @@ Item {
     signal focusPasswordRequested()
     signal focusUsernameRequested()
 
-    readonly property var sessions: [
-        { id: "niri", label: "niri", command: [Config.greeterSession && Config.greeterSession !== "ghostty" ? Config.greeterSession : "niri-session"] },
-        { id: "ghostty", label: "ghostty", command: ["ghostty"] }
-    ]
+    function parsePasswd(raw) {
+        const result = []
+        if (!raw) return result
+        const lines = raw.split("\n")
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i].trim()
+            if (line.length === 0) continue
+            const parts = line.split(":")
+            if (parts.length < 7) continue
+            const name = parts[0].trim()
+            const uid = parseInt(parts[2], 10)
+            const gecos = (parts[4] || "").split(",")[0].trim()
+            const shellPath = (parts[6] || "").trim()
+            if (name.length === 0 || name === "greeter" || name === "nobody") continue
+            if (isNaN(uid) || uid < 1000 || uid >= 65534) continue
+            if (shellPath.length === 0) continue
+            if (shellPath.indexOf("nologin") !== -1 || shellPath.indexOf("false") !== -1) continue
+            result.push({
+                username: name,
+                displayName: gecos.length > 0 ? gecos : name
+            })
+        }
+        return result
+    }
+
+    function selectUser(username) {
+        if (authenticating) return
+        selectedUser = username
+        clearError()
+        focusPasswordRequested()
+    }
+
+    function resolveSessionCommand() {
+        if (rescueMode) {
+            return ["ghostty"]
+        }
+        const configured = (Config.greeterSession || "").trim()
+        const target = (configured.length === 0 || configured === "niri" || configured === "ghostty")
+            ? "niri-session"
+            : configured
+        return [target]
+    }
 
     function currentSession() {
-        return rescueMode ? sessions[1] : sessions[0]
+        return {
+            id: rescueMode ? "ghostty" : "niri",
+            label: rescueMode ? "ghostty" : "niri",
+            command: resolveSessionCommand()
+        }
     }
 
     function toggleRescueMode() {
@@ -97,13 +141,25 @@ Item {
     }
 
     FileView {
-        id: hostnameFile
-        path: "/etc/hostname"
+        id: passwdFile
+        path: "/etc/passwd"
         onLoaded: {
-            const raw = text().trim()
-            if (raw.length > 0) {
-                auth.hostname = raw
+            const found = auth.parsePasswd(text())
+            auth.users = found
+            auth.usersLoaded = true
+            if (found.length > 0) {
+                auth.selectedUser = found[0].username
+                auth.focusPasswordRequested()
+            } else {
+                auth.selectedUser = ""
+                auth.focusUsernameRequested()
             }
+        }
+        onLoadFailed: function(error) {
+            auth.users = []
+            auth.selectedUser = ""
+            auth.usersLoaded = true
+            auth.focusUsernameRequested()
         }
     }
 

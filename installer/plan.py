@@ -7,7 +7,11 @@ from pathlib import Path
 from typing import Any
 
 from installer.bootloader import BootloaderConfig, build_bootloader_config
-from installer.chroot import render_greetd_config, render_greeter_niri_config
+from installer.chroot import (
+    render_greetd_config,
+    render_greetd_service_dropin,
+    render_greeter_niri_config,
+)
 from installer.disk import DiskPlan, build_disk_plan, detect_live_boot_disks, parent_disk_path
 from installer.hardware import HardwareProfile, detect_hardware
 from installer.pacman import LOCAL_REPO_DB_NAME, LOCAL_REPO_DIR
@@ -172,6 +176,7 @@ def build_install_plan(
     genfstab_cmd = ["genfstab", "-U", mount_root]
 
     greetd_config = render_greetd_config()
+    greetd_service_dropin = render_greetd_service_dropin()
     greeter_niri_config = render_greeter_niri_config()
     hosts_content = (
         "127.0.0.1\tlocalhost\n"
@@ -190,6 +195,7 @@ def build_install_plan(
         f"{mount_root}/etc/sudoers.d/10-wheel": "%wheel ALL=(ALL:ALL) ALL\n",
         f"{mount_root}/etc/greetd/config.toml": greetd_config,
         f"{mount_root}/etc/greetd/niri.kdl": greeter_niri_config,
+        f"{mount_root}/etc/systemd/system/greetd.service.d/quiet.conf": greetd_service_dropin,
         f"{mount_root}/etc/snapper/configs/root": disk_plan.snapper_config,
         f"{mount_root}/etc/conf.d/snapper": f'SNAPPER_CONFIGS="{snapper_configs}"\n',
         f"{mount_root}/boot/limine/limine.conf": bootloader.limine_conf,

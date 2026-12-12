@@ -166,6 +166,7 @@ Singleton {
         id: userFile
         path: theme.userPath
         watchChanges: true
+        printErrors: false
         onFileChanged: reload()
         onLoaded: {
             try {

@@ -292,43 +292,86 @@ def _install_base_system_offline(
     _configure_target_pacman_conf(mount_root)
     _copy_host_pacman_keyring(mount_root, progress_cb=progress_cb)
 
-    if hw.packages:
-        missing_hw = _missing_pacman_packages(mount_root, list(hw.packages))
-        if missing_hw:
-            if not _is_network_reachable():
-                _emit(
-                    progress_cb,
-                    {
-                        "type": "log",
-                        "line": f"Offline install detected; skipping online hardware packages: {', '.join(missing_hw)}",
-                    },
-                )
-                return
-            _ensure_mirrorlist(
-                mirrorlist_path=Path(mount_root) / "etc" / "pacman.d" / "mirrorlist",
+    missing_hw = _missing_pacman_packages(mount_root, list(hw.packages)) if hw.packages else []
+    ucode_missing_on_boot = bool(
+        hw.microcode_package
+        and hw.microcode_image
+        and not (Path(mount_root) / "boot" / hw.microcode_image).is_file()
+    )
+
+    if not missing_hw and not ucode_missing_on_boot:
+        return
+
+    if not _is_network_reachable():
+        skipped = list(missing_hw)
+        if ucode_missing_on_boot and hw.microcode_package and hw.microcode_package not in skipped:
+            skipped.append(hw.microcode_package)
+        _emit(
+            progress_cb,
+            {
+                "type": "log",
+                "line": f"Offline install detected; skipping online hardware packages: {', '.join(skipped)}",
+            },
+        )
+        return
+
+    _ensure_mirrorlist(
+        mirrorlist_path=Path(mount_root) / "etc" / "pacman.d" / "mirrorlist",
+        progress_cb=progress_cb,
+    )
+    target_pubring = Path(mount_root) / "etc" / "pacman.d" / "gnupg" / "pubring.gpg"
+    if not target_pubring.is_file():
+        _run_logged(["arch-chroot", mount_root, "pacman-key", "--init"], progress_cb=progress_cb)
+        _run_logged(["arch-chroot", mount_root, "pacman-key", "--populate", "archlinux"], progress_cb=progress_cb)
+
+    hw_install_failed = False
+    if missing_hw:
+        install_pkgs = _prepare_hardware_install_packages(missing_hw)
+        _emit(
+            progress_cb,
+            {"type": "log", "line": f"Installing hardware packages: {', '.join(install_pkgs)}"},
+        )
+        try:
+            _run_pacman_with_retry(
+                mount_root,
+                install_pkgs,
                 progress_cb=progress_cb,
+                timeout=HARDWARE_PACMAN_TIMEOUT_SECONDS,
             )
-            target_pubring = Path(mount_root) / "etc" / "pacman.d" / "gnupg" / "pubring.gpg"
-            if not target_pubring.is_file():
-                _run_logged(["arch-chroot", mount_root, "pacman-key", "--init"], progress_cb=progress_cb)
-                _run_logged(["arch-chroot", mount_root, "pacman-key", "--populate", "archlinux"], progress_cb=progress_cb)
-            install_pkgs = _prepare_hardware_install_packages(missing_hw)
+        except RuntimeError as exc:
+            hw_install_failed = True
             _emit(
                 progress_cb,
-                {"type": "log", "line": f"Installing hardware packages: {', '.join(install_pkgs)}"},
+                {
+                    "type": "warn",
+                    "message": f"Optional hardware package install failed ({', '.join(install_pkgs)}): {exc}",
+                },
             )
-            try:
-                _run_pacman_with_retry(
-                    mount_root,
-                    install_pkgs,
-                    progress_cb=progress_cb,
-                    timeout=HARDWARE_PACMAN_TIMEOUT_SECONDS,
-                )
-            except RuntimeError as exc:
-                _emit(
-                    progress_cb,
-                    {
-                        "type": "warn",
-                        "message": f"Optional hardware package install failed ({', '.join(install_pkgs)}): {exc}",
-                    },
-                )
+
+    if (
+        not hw_install_failed
+        and ucode_missing_on_boot
+        and hw.microcode_package
+        and hw.microcode_image
+        and not (Path(mount_root) / "boot" / hw.microcode_image).is_file()
+    ):
+        _emit(
+            progress_cb,
+            {"type": "log", "line": f"Reinstalling microcode package to populate /boot/{hw.microcode_image}: {hw.microcode_package}"},
+        )
+        try:
+            _run_pacman_with_retry(
+                mount_root,
+                [hw.microcode_package],
+                progress_cb=progress_cb,
+                timeout=HARDWARE_PACMAN_TIMEOUT_SECONDS,
+                needed=False,
+            )
+        except RuntimeError as exc:
+            _emit(
+                progress_cb,
+                {
+                    "type": "warn",
+                    "message": f"Microcode package reinstall failed ({hw.microcode_package}): {exc}",
+                },
+            )
