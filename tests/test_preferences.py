@@ -1,0 +1,95 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from cli import desktop, preferences, session
+
+
+class PreferencesTests(unittest.TestCase):
+    def test_only_supported_battery_thresholds(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            for name, start, end in (("BAT0", 60, 85), ("BAT1", 98, 80), ("AC", 0, 100)):
+                battery = folder / name
+                battery.mkdir()
+                (battery/"charge_control_start_threshold").write_text(str(start))
+                (battery/"charge_control_end_threshold").write_text(str(end))
+            self.assertEqual(preferences.thresholds(folder), {"BAT0": {"limit":85,"minimum":61}})
+        with patch.object(preferences, "thresholds", return_value={}):
+            with self.assertRaises(ValueError):
+                preferences.charge_limit("BAT0","80")
+
+    def test_shortcut_changes_only_the_binding(self):
+        self.assertEqual(desktop.render_shortcuts({}), desktop.TEMPLATE.read_text())
+        changed = desktop.render_shortcuts({"Mod+Return":"Mod+Alt+Y"})
+        self.assertIn('Mod+Alt+Y { spawn "ghostty"; }',changed)
+        for invalid in ("Mod+Space", "Mod+P { quit; }"):
+            with self.assertRaises(ValueError):
+                desktop.render_shortcuts({"Mod+Return":invalid})
+
+    def test_desktop_limits(self):
+        self.assertEqual(desktop.layout({}).count("workspace "),4)
+        self.assertEqual(desktop.layout({"desktop":{"workspaces":7}}).count("workspace "),7)
+        self.assertEqual(desktop.layout({"desktop":{"workspaces":100}}).count("workspace "),4)
+        self.assertIn("xcursor-size 40",desktop.layout({"accessibility":{"cursor":True}}))
+
+    def test_lock_is_always_configured(self):
+        default = session.idle_command({})
+        self.assertIn("300", default)
+        self.assertNotIn("systemctl suspend"," ".join(default))
+        self.assertIn("before-sleep",default)
+        self.assertIn("300", session.idle_command({"lock":0}))
+        self.assertIn("120", session.idle_command({"lock":2}))
+
+    @patch.object(preferences,"profiles",return_value=[dict(uuid="a",device="en0",kind="802-3-ethernet")])
+    @patch.object(preferences,"run")
+    def test_network_validation(self, run, _):
+        for key, value in [("ip","192.168.1.0"),("dns","a.example"),("auto","off;")]:
+            with self.assertRaises(ValueError):
+                preferences.change_network("a",key,value)
+        run.assert_not_called()
+        preferences.change_network("a","dns","")
+        self.assertEqual(run.call_args.args[-2:],("ipv4.ignore-auto-dns","no"))
+
+    @patch.object(session,"run")
+    def test_snapshot_pruning_excludes_manual_snapshots(self, run):
+        rows = [dict(number=i,description=session.AUTO) for i in range(2,8)]
+        rows.append(dict(number=1,description="manual"))
+        run.return_value = json.dumps({"home":rows})
+        session.snapshot("home",5)
+        self.assertEqual([c.args[-1] for c in run.call_args_list if "delete" in c.args],["2"])
+
+    @patch.object(session,"snapshot")
+    @patch.object(session,"run")
+    def test_maintenance_defaults_and_schedule(self, run, snapshot):
+        state = {}
+        session.housekeeping({},state,1000000)
+        run.assert_not_called()
+        snapshot.assert_not_called()
+        settings = {"maintenance":{"home":"Daily"}}
+        for now in (1000000,1000030):
+            session.housekeeping(settings,state,now)
+        snapshot.assert_called_once_with("home",10)
+
+    def test_session_reconfigures_and_stops_watchers(self):
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            def update(_):
+                (root/"config.json").write_text(json.dumps({"power":{"lock":15},"clipboard":{"limit":100}}))
+            with (
+                patch.dict(os.environ, {"XDG_RUNTIME_DIR":d,"XDG_STATE_HOME":d,"WAYLAND_DISPLAY":"fake",
+                                        "NIRI_SOCKET":"","VEYRA_CONFIG_DIR":d}),
+                patch.object(Path,"is_socket",side_effect=[True,True,False]),
+                patch.object(session.shutil,"which",return_value=True),
+                patch.object(session.subprocess,"Popen") as start,
+                patch.object(session.time,"sleep",side_effect=update),
+            ):
+                session.supervise()
+            commands = [call.args[0] for call in start.call_args_list]
+            self.assertIn("300",commands[0])
+            self.assertIn("750",commands[1])
+            self.assertIn("900",commands[2])
+            self.assertIn("100",commands[3])

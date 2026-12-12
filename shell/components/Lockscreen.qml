@@ -9,12 +9,15 @@ import "../ui" as Ui
 Scope {
     id: lockRoot
 
+    property string preview: ""
     property bool locked: false
     property bool authenticating: false
     property string passwordBuffer: ""
     property string errorMessage: ""
-    property string currentTime: Qt.formatTime(new Date(), "HH:mm")
-    property string currentDate: Qt.formatDate(new Date(), "dddd, d MMMM")
+    readonly property string datePattern: ({"Day first":"dd/MM/yyyy","Month first":"MM/dd/yyyy",ISO:"yyyy-MM-dd"})[Config.nested("region","date","Long")] || "dddd, d MMMM"
+    readonly property string timePattern: Config.nested("bar","clock12",false) ? "h:mm AP" : "HH:mm"
+    property string currentTime: Qt.formatTime(new Date(), timePattern)
+    property string currentDate: Qt.formatDate(new Date(), datePattern)
     readonly property string username: Quickshell.env("USER") || "user"
 
     function lock() {
@@ -41,8 +44,8 @@ Scope {
         repeat: true
         onTriggered: {
             const now = new Date()
-            lockRoot.currentTime = Qt.formatTime(now, "HH:mm")
-            lockRoot.currentDate = Qt.formatDate(now, "dddd, d MMMM")
+            lockRoot.currentTime = Qt.formatTime(now, lockRoot.timePattern)
+            lockRoot.currentDate = Qt.formatDate(now, lockRoot.datePattern)
         }
     }
 
@@ -122,6 +125,17 @@ Scope {
                     Text {
                         Layout.alignment: Qt.AlignHCenter
                         text: lockRoot.currentDate
+                        color: Theme.fgMuted
+                        font.family: Theme.fontSans
+                        font.pixelSize: Theme.fontSize
+                    }
+                    Text {
+                        visible: !!lockRoot.preview
+                        Layout.maximumWidth: 300
+                        Layout.alignment: Qt.AlignHCenter
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        text: lockRoot.preview
                         color: Theme.fgMuted
                         font.family: Theme.fontSans
                         font.pixelSize: Theme.fontSize

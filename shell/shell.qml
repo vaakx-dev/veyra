@@ -62,6 +62,7 @@ ShellRoot {
 
     SystemStatus {
         id: sysStatus
+        onBatteryWarning: notifications.push("Low battery",batteryPercent+"% remaining","critical")
     }
 
     Variants {
@@ -209,6 +210,7 @@ ShellRoot {
     }
 
     SettingsPanel {
+        notices: notifications
         sys: sysStatus
         quick: wifiPopover
         bindings: keybindingsOverlay.shortcuts
@@ -232,6 +234,7 @@ ShellRoot {
     }
 
     Lockscreen {
+        preview: Config.nested("notifications","preview",false) ? notifications.entries.find(e=>e.unread)?.summary || "" : ""
         id: lockscreen
     }
 

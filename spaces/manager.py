@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -37,7 +38,7 @@ from spaces.state import (
     validate_space_name,
 )
 
-COMPOSITOR_CANDIDATES: tuple[str, ...] = ("cage", "labwc", "weston")
+COMPOSITOR_CANDIDATES: tuple[str, ...] = ("sway",)
 
 
 def detect_compositor(prefer: str | None = None, *, dry_run: bool = False) -> str:
@@ -54,7 +55,7 @@ def detect_compositor(prefer: str | None = None, *, dry_run: bool = False) -> st
     if dry_run:
         return COMPOSITOR_CANDIDATES[0]
     raise SpaceDependencyError(
-        "No headless Wayland compositor found in PATH (install cage, labwc, or weston)."
+        "No headless Wayland compositor found in PATH (run veyra apps install agent-spaces)."
     )
 
 
@@ -79,18 +80,9 @@ def build_compositor_plan(
         "VEYRA_SPACE_HEIGHT": str(height),
     }
 
-    if selected == "cage":
-        command = ["cage", "-s", "--", "sh", "-c", "sleep infinity"]
-    elif selected == "labwc":
-        command = ["labwc"]
-    else:
-        command = [
-            "weston",
-            "--backend=headless",
-            f"--width={width}",
-            f"--height={height}",
-            f"--socket={wayland_display}",
-        ]
+    env["XDG_RUNTIME_DIR"] = str(space["runtime_dir"])
+    env["WLR_RENDERER"] = "pixman"
+    command = ["sway", "-c", str(Path(space["runtime_dir"]) / "sway.conf")]
 
     return {
         "compositor": selected,
@@ -103,7 +95,9 @@ def build_wayvnc_plan(space: dict[str, Any], *, dry_run: bool = False) -> dict[s
     if not shutil.which("wayvnc") and not dry_run:
         raise SpaceDependencyError("wayvnc not found in PATH (install wayvnc).")
     vnc_socket = str(space["vnc_socket"])
-    command = ["wayvnc", "--unix-socket", vnc_socket]
+    command = ["wayvnc", "--config=/dev/null", "--disable-resizing",
+               "--socket=" + str(Path(space["runtime_dir"]) / "control.sock"),
+               "--unix-socket", vnc_socket]
     env = {
         "WAYLAND_DISPLAY": str(space["wayland_display"]),
         "VEYRA_SPACE": str(space["name"]),
@@ -163,7 +157,20 @@ def create_space(
             }
         return result
 
-    rt_dir.mkdir(parents=True, exist_ok=True)
+    rt_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if rt_dir != space_runtime_dir(space["name"]) or rt_dir.is_symlink():
+        raise SpaceError("Unexpected space runtime directory. Recreate this space.")
+    rt_dir.chmod(0o700)
+    (rt_dir/"sway.conf").write_text(
+        "xwayland disable\n"
+        "swaybg_command -\n"
+        "default_border none\n"
+        f"output * mode {int(space['width'])}x{int(space['height'])}\n"
+    )
+    for pattern in ("wayland-*", "sway-ipc.*.sock", "control.sock"):
+        for stale in rt_dir.glob(pattern):
+            if stale.is_socket():
+                stale.unlink()
     Path(space["clipboard_file"]).touch(exist_ok=True)
     atomic_write_json(state_path, space)
 
@@ -175,6 +182,16 @@ def create_space(
         "state_path": str(state_path),
         "dry_run": False,
     }
+
+
+def wait_socket(process, directory, pattern, label):
+    deadline = time.monotonic() + 6
+    while process.poll() is None and time.monotonic() < deadline:
+        for path in directory.glob(pattern):
+            if path.is_socket():
+                return path
+        time.sleep(0.04)
+    raise SpaceError(f"{label} did not start. See logs in {directory}")
 
 
 def start_space(
@@ -195,6 +212,10 @@ def start_space(
             "wayvnc": wayvnc_plan,
         }
 
+    if space.get("status") == "running" and not (
+        is_pid_alive(space.get("vnc_pid")) and Path(space["vnc_socket"]).is_socket()
+    ):
+        raise SpaceError("The viewer stopped. Stop and start the space to recover.")
     if space.get("status") == "running" and is_pid_alive(space.get("pid")):
         return {
             "space": space,
@@ -205,7 +226,20 @@ def start_space(
         }
 
     rt_dir = Path(space["runtime_dir"])
-    rt_dir.mkdir(parents=True, exist_ok=True)
+    rt_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if rt_dir != space_runtime_dir(space["name"]) or rt_dir.is_symlink():
+        raise SpaceError("Unexpected space runtime directory. Recreate this space.")
+    rt_dir.chmod(0o700)
+    (rt_dir/"sway.conf").write_text(
+        "xwayland disable\n"
+        "swaybg_command -\n"
+        "default_border none\n"
+        f"output * mode {int(space['width'])}x{int(space['height'])}\n"
+    )
+    for pattern in ("wayland-*", "sway-ipc.*.sock", "control.sock"):
+        for stale in rt_dir.glob(pattern):
+            if stale.is_socket():
+                stale.unlink()
     Path(space["clipboard_file"]).touch(exist_ok=True)
     vnc_sock_path = Path(space["vnc_socket"])
     if vnc_sock_path.exists():
@@ -213,6 +247,8 @@ def start_space(
 
     comp_env = dict(os.environ)
     comp_env.update(compositor_plan["env"])
+    for key in ("WAYLAND_DISPLAY","WAYLAND_SOCKET","DISPLAY","NIRI_SOCKET","SWAYSOCK","I3SOCK","DBUS_SESSION_BUS_ADDRESS"):
+        comp_env.pop(key,None)
     comp_log = (rt_dir / "compositor.log").open("ab")
     try:
         comp_proc = subprocess.Popen(
@@ -226,25 +262,39 @@ def start_space(
     finally:
         comp_log.close()
 
-    time.sleep(0.2)
-
-    vnc_env = dict(os.environ)
-    vnc_env.update(wayvnc_plan["env"])
-    vnc_log = (rt_dir / "wayvnc.log").open("ab")
+    vnc_proc = None
     try:
-        vnc_proc = subprocess.Popen(
-            wayvnc_plan["command"],
-            env=vnc_env,
-            stdin=subprocess.DEVNULL,
-            stdout=vnc_log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    except Exception:
-        terminate_pid(comp_proc.pid)
+        display = wait_socket(comp_proc,rt_dir,"wayland-*","Sway")
+        ipc = wait_socket(comp_proc,rt_dir,f"sway-ipc.*.{comp_proc.pid}.sock","Sway IPC")
+        try:
+            outputs = json.loads(subprocess.check_output(
+                ["swaymsg","-s",str(ipc),"-r","-t","get_outputs"],timeout=4))
+        except (OSError,ValueError,subprocess.SubprocessError) as exc:
+            raise SpaceError("Could not read the private Sway output") from exc
+        if not any(o["active"] and o["rect"]["width"] == space["width"]
+                   and o["rect"]["height"] == space["height"] for o in outputs):
+            raise SpaceError("The virtual output did not match the requested resolution.")
+        space["wayland_display"] = str(display)
+        space["sway_socket"] = str(ipc)
+        wayvnc_plan = build_wayvnc_plan(space)
+        vnc_env = dict(comp_env, **wayvnc_plan["env"])
+        with (rt_dir / "wayvnc.log").open("ab") as log:
+            vnc_proc = subprocess.Popen(wayvnc_plan["command"],env=vnc_env,
+                stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+        wait_socket(vnc_proc,rt_dir,"wayvnc.sock","WayVNC")
+        wait_socket(vnc_proc,rt_dir,"control.sock","WayVNC control")
+        if comp_proc.poll() is not None or vnc_proc.poll() is not None:
+            raise SpaceError("The compositor or WayVNC exited during startup.")
+    except BaseException:
+        for child in (vnc_proc,comp_proc):
+            if child and child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
         raise
-    finally:
-        vnc_log.close()
 
     space["status"] = "running"
     space["pid"] = comp_proc.pid

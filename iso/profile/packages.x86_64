@@ -67,6 +67,8 @@ cliphist
 wtype
 wlsunset
 swayidle
+pacman-contrib
+trash-cli
 grim
 slurp
 brightnessctl

@@ -1,19 +1,8 @@
 include optional=true "~/.config/veyra/niri-input.kdl"
 
-input {
-    focus-follows-mouse max-scroll-amount="0%"
-}
-
-// Keep four desks available even before their first window opens.
-workspace "Desk 1"
-workspace "Desk 2"
-workspace "Desk 3"
-workspace "Desk 4"
-
 layout {
     gaps 8
     background-color "#09090b"
-    center-focused-column "never"
 
     preset-column-widths {
         proportion 0.33333
@@ -47,8 +36,7 @@ window-rule {
 
 spawn-at-startup "quickshell" "-c" "veyra"
 spawn-at-startup "gnome-keyring-daemon" "--start" "--components=secrets"
-spawn-at-startup "wl-paste" "--watch" "cliphist" "store"
-spawn-at-startup "swayidle" "-w" "timeout" "300" "qs -c veyra ipc call lock lock" "before-sleep" "qs -c veyra ipc call lock lock"
+spawn-at-startup "sh" "-c" "PATH=\"$HOME/.local/bin:$PATH\"; exec veyra session"
 
 environment {
     XDG_CURRENT_DESKTOP "niri"
@@ -60,80 +48,7 @@ environment {
     VISUAL "micro"
 }
 
-binds {
-    Mod+Space { spawn "qs" "-c" "veyra" "ipc" "call" "launcher" "toggle"; }
-    Mod+Alt+Space { spawn "qs" "-c" "veyra" "ipc" "call" "palette" "toggle"; }
-    Mod+Shift+P { spawn "qs" "-c" "veyra" "ipc" "call" "palette" "toggle"; }
-    Mod+K { spawn "qs" "-c" "veyra" "ipc" "call" "keys" "toggle"; }
-    Mod+Shift+Space { spawn "qs" "-c" "veyra" "ipc" "call" "bar" "toggle"; }
-    Mod+W { close-window; }
-    Mod+Return { spawn "ghostty"; }
-    Mod+T { toggle-window-floating; }
-    Mod+F { fullscreen-window; }
-    Mod+Alt+F { maximize-column; }
-    Mod+R { switch-preset-column-width; }
-    Mod+Shift+C { center-column; }
-    Mod+X repeat=false hotkey-overlay-title="Cut" { spawn-sh "sh \"${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/veyra/services/clipboard.sh\" x"; }
-    Mod+Ctrl+V repeat=false { spawn "qs" "-c" "veyra" "ipc" "call" "palette" "clipboard"; }
-    Mod+C repeat=false hotkey-overlay-title="Copy" { spawn-sh "sh \"${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/veyra/services/clipboard.sh\" c"; }
-    Mod+V repeat=false hotkey-overlay-title="Paste" { spawn-sh "sh \"${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/veyra/services/clipboard.sh\" v"; }
-    Mod+O { toggle-overview; }
-
-    Mod+Left { focus-column-left; }
-    Mod+Right { focus-column-right; }
-    Mod+Up { focus-workspace-up; }
-    Mod+Down { focus-workspace-down; }
-
-    Mod+Shift+Left { move-column-left; }
-    Mod+Shift+Right { move-column-right; }
-    Mod+Shift+Up { move-column-to-workspace-up; }
-    Mod+Shift+Down { move-column-to-workspace-down; }
-
-    Mod+Page_Down { focus-workspace-down; }
-    Mod+Page_Up { focus-workspace-up; }
-    Mod+1 { focus-workspace 1; }
-    Mod+2 { focus-workspace 2; }
-    Mod+3 { focus-workspace 3; }
-    Mod+4 { focus-workspace 4; }
-    Mod+5 { focus-workspace 5; }
-    Mod+6 { focus-workspace 6; }
-    Mod+7 { focus-workspace 7; }
-    Mod+8 { focus-workspace 8; }
-    Mod+9 { focus-workspace 9; }
-    Mod+Shift+1 { move-column-to-workspace 1; }
-    Mod+Shift+2 { move-column-to-workspace 2; }
-    Mod+Shift+3 { move-column-to-workspace 3; }
-    Mod+Shift+4 { move-column-to-workspace 4; }
-    Mod+Shift+5 { move-column-to-workspace 5; }
-    Mod+Shift+6 { move-column-to-workspace 6; }
-    Mod+Shift+7 { move-column-to-workspace 7; }
-    Mod+Shift+8 { move-column-to-workspace 8; }
-    Mod+Shift+9 { move-column-to-workspace 9; }
-
-    Mod+BracketLeft { consume-or-expel-window-left; }
-    Mod+BracketRight { consume-or-expel-window-right; }
-    Mod+Minus { set-column-width "-10%"; }
-    Mod+Equal { set-column-width "+10%"; }
-
-    Mod+Comma { spawn "qs" "-c" "veyra" "ipc" "call" "settings" "toggle"; }
-    Mod+Tab { spawn "qs" "-c" "veyra" "ipc" "call" "spaces" "toggle"; }
-    Mod+Shift+N { spawn "qs" "-c" "veyra" "ipc" "call" "notifications" "clear"; }
-    Mod+Escape { spawn "qs" "-c" "veyra" "ipc" "call" "lock" "lock"; }
-    Mod+Ctrl+L { spawn "qs" "-c" "veyra" "ipc" "call" "lock" "lock"; }
-
-    Print { screenshot; }
-    Mod+Shift+S { screenshot; }
-    Shift+Print { screenshot-screen; }
-    Alt+Print { screenshot-window; }
-
-    XF86AudioRaiseVolume allow-when-locked=true { spawn "sh" "-c" "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+ && qs -c veyra ipc call osd showVolumeValue \"$(wpctl get-volume @DEFAULT_AUDIO_SINK@)\""; }
-    XF86AudioLowerVolume allow-when-locked=true { spawn "sh" "-c" "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- && qs -c veyra ipc call osd showVolumeValue \"$(wpctl get-volume @DEFAULT_AUDIO_SINK@)\""; }
-    XF86AudioMute allow-when-locked=true { spawn "sh" "-c" "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle && qs -c veyra ipc call osd showVolumeValue \"$(wpctl get-volume @DEFAULT_AUDIO_SINK@)\""; }
-    XF86MonBrightnessUp allow-when-locked=true { spawn "sh" "-c" "v=$(brightnessctl -m set +5%) && qs -c veyra ipc call osd showBrightnessValue \"$v\""; }
-    XF86MonBrightnessDown allow-when-locked=true { spawn "sh" "-c" "v=$(brightnessctl -m set 5%-) && qs -c veyra ipc call osd showBrightnessValue \"$v\""; }
-
-    Mod+Shift+E { quit; }
-}
+include optional=true "~/.config/veyra/niri-shortcuts.kdl"
 
 include optional=true "~/.config/veyra/niri-theme.kdl"
 include optional=true "~/.config/veyra/niri-appearance.kdl"

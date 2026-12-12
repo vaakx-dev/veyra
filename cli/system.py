@@ -144,7 +144,9 @@ def cmd_apply(args: list[str]) -> int:
 
     xdg_home = xdg_config_home()
     if not dry_run:
+        from cli.desktop import sync_shortcuts
         sync_input_settings()
+        sync_shortcuts()
     for repo_rel, xdg_rel in DESKTOP_DEPLOY_FILES:
         source = REPO_ROOT / repo_rel
         if not source.is_file():

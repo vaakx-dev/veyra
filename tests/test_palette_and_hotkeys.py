@@ -8,7 +8,7 @@ from cli.config import CONFIG_PRESETS
 from cli.theme_presets import THEME_PRESETS
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-NIRI_CONFIG_PATH = REPO_ROOT / "desktop" / "niri" / "config.kdl"
+NIRI_CONFIG_PATH = REPO_ROOT / "desktop" / "niri" / "shortcuts.kdl"
 SHELL_QML_PATH = REPO_ROOT / "shell" / "shell.qml"
 PALETTE_QML_PATH = REPO_ROOT / "shell" / "components" / "CommandPalette.qml"
 KEYBINDINGS_QML_PATH = REPO_ROOT / "shell" / "components" / "KeybindingsOverlay.qml"
@@ -17,7 +17,7 @@ KEYBINDINGS_QML_PATH = REPO_ROOT / "shell" / "components" / "KeybindingsOverlay.
 def _parse_niri_binds(source: str) -> list[tuple[str, str]]:
     match = re.search(r"binds\s*\{(?P<body>.*?)\n\}", source, re.DOTALL)
     if match is None:
-        raise AssertionError("binds {} block not found in desktop/niri/config.kdl")
+        raise AssertionError("binds {} block not found in desktop/niri/shortcuts.kdl")
     body = match.group("body")
     binds: list[tuple[str, str]] = []
     for raw_line in body.splitlines():
@@ -106,7 +106,8 @@ class TestNiriHotkeys(unittest.TestCase):
         )
 
     def test_default_workspace_order(self) -> None:
-        config = NIRI_CONFIG_PATH.read_text(encoding="utf-8")
+        from cli.desktop import layout
+        config = layout({})
         desks = re.findall(r'^workspace "([^"]+)"', config, re.MULTILINE)
         self.assertEqual(desks, ["Desk 1", "Desk 2", "Desk 3", "Desk 4"])
 

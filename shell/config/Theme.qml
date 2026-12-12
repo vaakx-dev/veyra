@@ -20,7 +20,8 @@ Singleton {
     readonly property string name: (data && data.name) ? String(data.name) : "veyra-dim"
     readonly property string mode: (data && data.mode) ? String(data.mode) : "dim"
 
-    readonly property color bg: colorOfKeys(["bg", "frame"], "#222325")
+    readonly property bool contrast: Config.nested("accessibility","contrast",false)
+    readonly property color bg: contrast ? (mode==="light"?"white":"black") : colorOfKeys(["bg", "frame"], "#222325")
     readonly property color frame: bg
     readonly property color canvas: colorOfKeys(["canvas"], "#222325")
     readonly property color surface: colorOfKeys(["surface"], "#2c2d30")
@@ -29,13 +30,13 @@ Singleton {
     readonly property color surfaceElevated: surfaceAlt
     readonly property color surfaceHover: colorOfKeys(["surfaceHover", "surfaceAlt", "raised"], "#424347")
     readonly property color border: colorOfKeys(["border"], "#434447")
-    readonly property color hairline: colorOfKeys(["hairline", "borderAlpha", "border"], "#f2f2f214")
+    readonly property color hairline: contrast ? (mode==="light"?"black":"white") : colorOfKeys(["hairline", "borderAlpha", "border"], "#f2f2f214")
     readonly property color borderFocus: colorOfKeys(["borderFocus"], "#797a7d")
-    readonly property color fg: colorOfKeys(["fg"], "#f1f1f1")
+    readonly property color fg: contrast ? (mode==="light"?"black":"white") : colorOfKeys(["fg"], "#f1f1f1")
     readonly property color onAccent: colorOfKeys(["onAccent", "accentFg"], "#161616")
     readonly property color accentFg: onAccent
-    readonly property color fgMuted: colorOfKeys(["fgMuted"], "#bdbcbe")
-    readonly property color fgSubtle: colorOfKeys(["fgSubtle"], "#a0a0a4")
+    readonly property color fgMuted: contrast ? (mode==="light"?"black":"white") : colorOfKeys(["fgMuted"], "#bdbcbe")
+    readonly property color fgSubtle: contrast ? (mode==="light"?"black":"white") : colorOfKeys(["fgSubtle"], "#a0a0a4")
     readonly property color accent: colorOfKeys(["accent"], "#eeeeec")
     readonly property color highlight: Qt.rgba(fg.r, fg.g, fg.b, 0.07)
     readonly property color selection: Qt.tint(bg, Qt.rgba(accent.r, accent.g, accent.b, 0.16))

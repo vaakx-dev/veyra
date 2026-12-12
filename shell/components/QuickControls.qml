@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic as Controls
 import Quickshell.Io
+import Quickshell
 import "../config"
 
 Item {
@@ -16,7 +17,31 @@ Item {
     readonly property bool nightEnabled: night.running
     readonly property string hint: nightButton.hint || quietButton.hint || keyboardButton.hint
     signal error(string message)
-    function toggleNight() { night.running = !night.running }
+    readonly property string schedule: Config.nested("night","schedule","Manual")
+    readonly property string city: Config.nested("weather","location","")
+    readonly property string startTime: Config.nested("night","start","18:00")
+    readonly property string endTime: Config.nested("night","end","06:00")
+    function toggleNight() { if (night.running) night.running=false; else startNight(false) }
+    function startNight(automatic) {
+        const args=["sh","-c",'PATH="$PATH:$HOME/.local/bin"; exec wlsunset "$@"',"night","-t","4000"]
+        if (automatic && schedule==="Sunset") {
+            let place
+            try { place=JSON.parse(city) } catch (_) { return }
+            args.push("-T","6500","-l",String(place.latitude),"-L",String(place.longitude))
+        } else args.push("-T",automatic?"6500":"4001","-S",automatic?endTime:"06:00","-s",automatic?startTime:"18:00")
+        night.command=args
+        night.running=true
+    }
+    readonly property string nightPlan: [schedule,startTime,endTime,schedule==="Sunset"?city:""].join("/")
+    onNightPlanChanged: {
+        if (night.running) night.running=false
+        scheduleTimer.restart()
+    }
+    Timer {
+        id: scheduleTimer
+        interval: 350
+        onTriggered: if (controls.schedule!=="Manual" && !Quickshell.env("VEYRA_SPACE")) controls.startNight(true)
+    }
     function cycleKeyboard() { if (!keyboard.running) keyboard.running = true }
 
     component Toggle: Controls.Button {

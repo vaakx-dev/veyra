@@ -19,7 +19,9 @@ Item {
     property string searchError: ""
     readonly property bool busy: lookup.running || save.running
     readonly property bool loading: fetch.running
-    readonly property string temperature: current ? Math.round(current.temperature_2m) + "°C"
+    readonly property string unit: Config.nested("region","unit","°C")
+    function degrees(c) { return Math.round(unit==="°F" ? c*1.8+32 : c) }
+    readonly property string temperature: current ? degrees(current.temperature_2m) + unit
         : !place ? "Set city" : loading ? "Loading" : "Offline"
 
     function condition(code) {

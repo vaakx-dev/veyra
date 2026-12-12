@@ -98,7 +98,9 @@ Item {
                 Layout.maximumWidth: line.width * 0.68
                 sourceComponent: {
                     switch (line.entry.kind) {
-                    case "choice": return line.entry.options.length > 6 || line.entry.options.some(v=>v.length>14) ? dropdown : choices
+                    case "choice": return line.entry.options.length > 5 || line.entry.options.length * (Math.max(...line.entry.options.map(v=>v.length))*7+22) > line.width*0.68 ? dropdown : choices
+                    case "edit": return editor
+                    case "forget": return forget
                     case "link": return link
                     case "toggle": return toggle
                     case "level": return level
@@ -109,8 +111,39 @@ Item {
         }
     }
     Component {
+        id: editor
+        RowLayout {
+            Ui.TextField {
+                id: field
+                property bool dirty: false
+                onEdited: dirty = text.trim() !== value
+                onValueChanged: dirty = false
+                Layout.preferredWidth: Math.min(230,line.width*0.40)
+                value: String(line.entry.value ?? "")
+                placeholder: line.entry.placeholder || ""
+                Accessible.name: line.entry.label
+                onAccepted: if (save.enabled) line.entry.apply(text.trim())
+            }
+            Ui.Button {
+                id: save
+                text: "Save"
+                enabled: field.dirty
+                onClicked: line.entry.apply(field.text.trim())
+            }
+        }
+    }
+    Component {
         id: fact
         Label { text: String(line.entry.value ?? ""); color: Theme.fgMuted; font.pixelSize: Theme.sizeSm; wrapMode: Text.Wrap }
+    }
+    Component {
+        id: forget
+        Ui.Button {
+            property bool armed: false
+            text: armed ? "Confirm removal" : "Forget"
+            onClicked: if (armed) line.entry.apply(); else armed=true
+            onActiveFocusChanged: if (!activeFocus) armed=false
+        }
     }
     Component {
         id: link

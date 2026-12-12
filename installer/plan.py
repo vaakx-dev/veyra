@@ -137,9 +137,10 @@ def build_install_plan(
     resolved_local_repo = LOCAL_REPO_DIR if local_repo_dir is None else local_repo_dir
     has_local_repo = (resolved_local_repo / LOCAL_REPO_DB_NAME).is_file()
     pacman_opt_in = tuple(
-        str(app["package"])
+        str(package)
         for app in selected_apps
         if app.get("method") == "pacman" and app.get("package")
+        for package in (app["package"], *app.get("dependencies", []))
     )
     has_npm_apps = any(app.get("method") == "npm" and app.get("package") for app in selected_apps)
     npm_runtime = ("nodejs", "npm") if has_npm_apps else ()

@@ -16,6 +16,8 @@ from spaces.manager import (
 
 ISOLATION_STRIP_KEYS: tuple[str, ...] = (
     "DISPLAY",
+    "WAYLAND_SOCKET",
+    "DBUS_SESSION_BUS_ADDRESS",
     "NIRI_SOCKET",
     "HYPRLAND_INSTANCE_SIGNATURE",
     "SWAYSOCK",
@@ -23,9 +25,9 @@ ISOLATION_STRIP_KEYS: tuple[str, ...] = (
 )
 
 CLICK_BUTTON_CODES: dict[str, str] = {
-    "left": "0xC0",
-    "right": "0xC1",
-    "middle": "0xC2",
+    "left": "button1",
+    "right": "button3",
+    "middle": "button2",
 }
 
 
@@ -36,6 +38,9 @@ def build_space_env(
     env = dict(os.environ if base_env is None else base_env)
     for key in ISOLATION_STRIP_KEYS:
         env.pop(key, None)
+    if space.get("sway_socket"):
+        env["SWAYSOCK"] = space["sway_socket"]
+        env["XDG_RUNTIME_DIR"] = space["runtime_dir"]
     env["WAYLAND_DISPLAY"] = str(space["wayland_display"])
     env["GDK_BACKEND"] = "wayland"
     env["QT_QPA_PLATFORM"] = "wayland"
@@ -151,26 +156,23 @@ def build_input_command(action: str, args: list[str], *, dry_run: bool) -> tuple
         if not args:
             raise SpaceValidationError("Input 'type' requires text.")
         text = " ".join(args)
-        tool = detect_input_tool(("wtype", "ydotool"), dry_run=dry_run)
-        if tool == "wtype":
-            return tool, ["wtype", "--", text]
-        return tool, ["ydotool", "type", "--", text]
+        # Headless seats gain keyboard capability when wtype connects. Give
+        # clients time to bind the seat before sending the first keystroke.
+        cmd = ["wtype", "-s", "250", "-d", "10"]
+        cmd.extend(["--", text] if text.startswith("-") else [text, "-s", "80"])
+        return detect_input_tool(("wtype",), dry_run=dry_run), cmd
 
     if action == "key":
         if not args:
             raise SpaceValidationError("Input 'key' requires at least one key name.")
-        tool = detect_input_tool(("wtype", "wlrctl", "ydotool"), dry_run=dry_run)
-        if tool == "wtype":
-            cmd = ["wtype"]
-            for mod in args[:-1]:
-                cmd.extend(["-M", mod])
-            cmd.extend(["-k", args[-1]])
-            for mod in reversed(args[:-1]):
-                cmd.extend(["-m", mod])
-            return tool, cmd
-        if tool == "wlrctl":
-            return tool, ["wlrctl", "keyboard", "type", "+".join(args)]
-        return tool, ["ydotool", "key", *args]
+        cmd = ["wtype", "-s", "250"]
+        for mod in args[:-1]:
+            cmd.extend(["-M", mod])
+        cmd.extend(["-k", args[-1]])
+        for mod in reversed(args[:-1]):
+            cmd.extend(["-m", mod])
+        cmd.extend(["-s", "80"])
+        return detect_input_tool(("wtype",), dry_run=dry_run), cmd
 
     if action == "move":
         if len(args) != 2:
@@ -180,10 +182,8 @@ def build_input_command(action: str, args: list[str], *, dry_run: bool) -> tuple
             y = int(args[1])
         except ValueError as exc:
             raise SpaceValidationError("Input 'move' coordinates must be integers.") from exc
-        tool = detect_input_tool(("wlrctl", "ydotool"), dry_run=dry_run)
-        if tool == "wlrctl":
-            return tool, ["wlrctl", "pointer", "move", str(x), str(y)]
-        return tool, ["ydotool", "mousemove", "--absolute", "-x", str(x), "-y", str(y)]
+        return detect_input_tool(("swaymsg",),dry_run=dry_run), [
+            "swaymsg","seat","seat0","cursor","set",str(x),str(y)]
 
     if action == "click":
         button = args[0].lower() if args else "left"
@@ -191,10 +191,9 @@ def build_input_command(action: str, args: list[str], *, dry_run: bool) -> tuple
             raise SpaceValidationError(
                 f"Unsupported mouse button '{button}' (expected left, right, or middle)."
             )
-        tool = detect_input_tool(("wlrctl", "ydotool"), dry_run=dry_run)
-        if tool == "wlrctl":
-            return tool, ["wlrctl", "pointer", "click", button]
-        return tool, ["ydotool", "click", CLICK_BUTTON_CODES[button]]
+        code = CLICK_BUTTON_CODES[button]
+        return detect_input_tool(("swaymsg",),dry_run=dry_run), [
+            "swaymsg",f"seat seat0 cursor press {code}; seat seat0 cursor release {code}"]
 
     raise SpaceValidationError(
         f"Unsupported input action '{action}' (expected type, key, move, or click)."
@@ -222,6 +221,8 @@ def input_space(
         }
 
     require_running(space)
+    if tool == "swaymsg" and not space.get("sway_socket"):
+        raise SpaceError("Restart the space to enable private pointer input.")
     proc = subprocess.run(command, env=build_space_env(space), check=False)
     return {
         "space": space["name"],
@@ -307,14 +308,9 @@ def clipboard_space(
 
 
 def detect_vnc_viewer(*, dry_run: bool) -> str:
-    for viewer in ("wlvncc", "vncviewer"):
-        if shutil.which(viewer):
-            return viewer
-    if dry_run:
-        return "wlvncc"
-    raise SpaceDependencyError(
-        "No VNC viewer found in PATH (install wlvncc or tigervnc/vncviewer)."
-    )
+    if dry_run or shutil.which("vncviewer"):
+        return "vncviewer"
+    raise SpaceDependencyError("Install tigervnc for local viewing.")
 
 
 def attach_space(
@@ -324,16 +320,10 @@ def attach_space(
 ) -> dict[str, Any]:
     space = get_space(name)
     viewer = detect_vnc_viewer(dry_run=dry_run)
-    if viewer == "wlvncc":
-        command = ["wlvncc"]
-        if fullscreen:
-            command.append("--fullscreen")
-        command.append(str(space["vnc_socket"]))
-    else:
-        command = ["vncviewer"]
-        if fullscreen:
-            command.append("-FullScreen")
-        command.append(f"127.0.0.1::{space['vnc_port']}")
+    command = [viewer,"-SendClipboard=0","-AcceptClipboard=0","-SendPrimary=0","-SetPrimary=0"]
+    if fullscreen:
+        command.append("-FullScreen")
+    command.append(str(space["vnc_socket"]))
 
     if dry_run:
         return {
@@ -347,6 +337,8 @@ def attach_space(
         }
 
     require_running(space)
+    if not Path(space["vnc_socket"]).is_socket():
+        raise SpaceError("No private VNC socket. Restart the space.")
     proc = subprocess.run(command, env=dict(os.environ), check=False)
     return {
         "space": space["name"],

@@ -97,6 +97,15 @@
       "package": "steam",
       "notes": "Requires the Arch multilib repository.",
       "description": "Valve Steam gaming client."
+    },
+    {
+      "id": "agent-spaces",
+      "name": "Agent Spaces",
+      "category": "ai",
+      "method": "pacman",
+      "package": "sway",
+      "dependencies": ["wayvnc", "tigervnc", "wtype", "grim", "wl-clipboard", "xwayland-satellite"],
+      "description": "Headless desktops with private input, clipboard, screenshots and a local viewer."
     }
   ]
 }

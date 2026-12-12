@@ -7,6 +7,33 @@ import Quickshell.Services.UPower
 
 Scope {
     id: status
+    signal batteryWarning()
+    readonly property bool low: liveBattery && !pluggedIn && batteryPercent <= Config.nested("power","threshold",20)
+    readonly property bool saving: low && Config.nested("power","autoSaver",false)
+    readonly property string policy: Config.nested("power",pluggedIn ? "pluggedIn" : "onBattery","Keep current")
+    property int previousMode: -1
+    onLowChanged: if (low && Config.nested("power","warning",false)) batteryWarning()
+    onSavingChanged: policyTimer.restart()
+    onPolicyChanged: policyTimer.restart()
+    onPluggedInChanged: policyTimer.restart()
+    onLiveBatteryChanged: policyTimer.restart()
+    Timer {
+        id: policyTimer
+        interval: 350
+        onTriggered: {
+            if (!status.liveBattery || Quickshell.env("VEYRA_SPACE")) return
+            if (status.saving) {
+                if (status.previousMode<0) status.previousMode=PowerProfiles.profile
+                PowerProfiles.profile=PowerProfile.PowerSaver
+                return
+            }
+            const modes={"Power saver":PowerProfile.PowerSaver,Balanced:PowerProfile.Balanced}
+            if (PowerProfiles.hasPerformanceProfile) modes.Performance=PowerProfile.Performance
+            const next=modes[status.policy] ?? status.previousMode
+            if (next>=0) PowerProfiles.profile=next
+            status.previousMode=-1
+        }
+    }
 
     property string _clockTime: Qt.formatTime(new Date(), Config.nested("bar","clock12",false) ? "h:mm AP" : "HH:mm")
     property int _runningSpaceCount: 0

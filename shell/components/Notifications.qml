@@ -15,6 +15,19 @@ PanelWindow {
     property bool quiet: false
     property int nextUid: 1
     property var entries: []
+    property var seen: []
+    readonly property var blocked: Config.nested("notifications","blocked",[])
+    readonly property var sources: [...new Set(seen.concat(blocked))].sort()
+    Timer {
+        interval: 60000
+        running: notifications.entries.length>0
+        repeat: true
+        onTriggered: {
+            const hours=({"1 hour":1,"1 day":24,"1 week":168})[Config.nested("notifications","retention","Session")]
+            if (hours) for (const entry of notifications.entries)
+                if (Date.now()-entry.created>=hours*3600000) notifications.dismiss(entry.uid)
+        }
+    }
     readonly property bool unread: entries.some(entry => entry.unread)
     readonly property var urgent: entries.filter(entry => entry.critical && entry.unread).slice(0, 1)
     readonly property bool anchorTop: Config.barPosition !== "bottom"
@@ -44,7 +57,11 @@ PanelWindow {
     }
 
     function push(title, body, urgency, source) {
+        const app = source?.appName || "Veyra"
+        if (!seen.includes(app)) seen=seen.concat([app]).slice(-100)
+        if (blocked.includes(app)) { if (source) source.dismiss(); return }
         const entry = {
+            created: Date.now(),
             uid: nextUid++,
             unread: !opened,
             critical: urgency === NotificationUrgency.Critical || urgency === "critical",
@@ -93,7 +110,7 @@ PanelWindow {
         }
     }
 
-    visible: opened || (!quiet && urgent.length > 0)
+    visible: opened || (!quiet && Config.nested("notifications","urgent",true) && urgent.length > 0)
     anchors {
         top: true
         bottom: true

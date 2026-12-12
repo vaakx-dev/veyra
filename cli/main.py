@@ -6,6 +6,8 @@ from collections.abc import Callable
 from cli.agents import cmd_agents
 from cli.apps import cmd_apps
 from cli.config import cmd_config
+from cli.preferences import cmd_preferences
+from cli.session import cmd_session
 from cli.snapshot import cmd_snapshot
 from cli.space import cmd_space
 from cli.system import cmd_apply, cmd_doctor, cmd_lock, cmd_request, cmd_update
@@ -21,6 +23,8 @@ def usage() -> str:
         "                                           Manage theme presets, overrides, and sync\n"
         "  config [show|path|presets|preset|set|reset]\n"
         "                                           Manage layout presets and config.json overrides\n"
+        "  preferences inspect                      List supported desktop settings\n"
+        "  session                                  Run signed-in desktop jobs\n"
         "  apply [--dry-run]                        Deploy Veyra configs, agents, and theme\n"
         "  agents [list|sync]                       Manage central AGENTS.md and shared skills\n"
         "  request /absolute/program [args...]      Request administrator approval in the bar\n"
@@ -43,6 +47,8 @@ COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "apps": cmd_apps,
     "theme": cmd_theme,
     "config": cmd_config,
+    "preferences": cmd_preferences,
+    "session": cmd_session,
     "apply": cmd_apply,
     "agents": cmd_agents,
     "lock": cmd_lock,

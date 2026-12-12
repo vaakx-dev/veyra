@@ -255,7 +255,10 @@ def _install_opt_in_apps_in_chroot(
 
     _configure_target_pacman_conf(mount_root)
 
-    needed_pacman_pkgs = [str(app["package"]) for app in pacman_apps]
+    needed_pacman_pkgs = list(dict.fromkeys(
+        str(package) for app in pacman_apps
+        for package in (app["package"], *app.get("dependencies", []))
+    ))
     if npm_apps:
         for pkg in ("nodejs", "npm"):
             if pkg not in needed_pacman_pkgs:

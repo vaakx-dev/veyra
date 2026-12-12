@@ -117,6 +117,18 @@ class SpacesManagerAndBridgeTestCase(unittest.TestCase):
         self.assertNotIn("DISPLAY", env)
         self.assertNotIn("NIRI_SOCKET", env)
 
+    def test_private_runtime_for_clients(self):
+        space = manager.create_space("private")["space"]
+        space["sway_socket"] = str(Path(space["runtime_dir"])/"sway.sock")
+        space["wayland_display"] = str(Path(space["runtime_dir"])/"wayland-3")
+        env = bridge.build_space_env(space, {"SWAYSOCK":"other","WAYLAND_SOCKET":"3",
+             "XDG_RUNTIME_DIR":"/shared","DBUS_SESSION_BUS_ADDRESS":"host"})
+        self.assertEqual(env["XDG_RUNTIME_DIR"],space["runtime_dir"])
+        self.assertEqual(env["SWAYSOCK"],space["sway_socket"])
+        self.assertEqual(env["WAYLAND_DISPLAY"],space["wayland_display"])
+        self.assertNotIn("WAYLAND_SOCKET",env)
+        self.assertNotIn("DBUS_SESSION_BUS_ADDRESS",env)
+
     def test_dry_run_plans_manager_and_bridge(self) -> None:
         manager.create_space("plan-box")
 
@@ -130,7 +142,11 @@ class SpacesManagerAndBridgeTestCase(unittest.TestCase):
 
         attach_plan = bridge.attach_space("plan-box", fullscreen=True, dry_run=True)
         self.assertTrue(attach_plan["dry_run"])
-        self.assertIn(attach_plan["viewer"], ("wlvncc", "vncviewer"))
+        self.assertEqual(attach_plan["viewer"], "vncviewer")
+        self.assertEqual(attach_plan["command"][-1],start_plan["wayvnc"]["command"][-1])
+        self.assertIn("-AcceptClipboard=0",attach_plan["command"])
+        self.assertIn("-SendClipboard=0",attach_plan["command"])
+        self.assertEqual(start_plan["compositor"]["compositor"],"sway")
         self.assertTrue(attach_plan["fullscreen"])
 
         exec_plan = bridge.exec_in_space("plan-box", ["ghostty", "-e", "fish"], dry_run=True)
@@ -152,6 +168,7 @@ class SpacesManagerAndBridgeTestCase(unittest.TestCase):
 
         move_plan = bridge.input_space("plan-box", "move", ["320", "240"], dry_run=True)
         self.assertEqual(move_plan["action"], "move")
+        self.assertEqual(move_plan["tool"],"swaymsg")
         self.assertIn("320", move_plan["command"])
         self.assertIn("240", move_plan["command"])
 

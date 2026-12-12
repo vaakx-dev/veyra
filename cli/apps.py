@@ -31,6 +31,9 @@ def app_status(app: dict[str, Any]) -> str:
     method = app.get("method")
     if method == "placeholder":
         return "placeholder"
+    if method == "pacman" and app.get("dependencies"):
+        packages = [app["package"], *app["dependencies"]]
+        return "installed" if all(is_pacman_installed(pkg) for pkg in packages) else "available"
     binary = app.get("binary")
     binaries = [binary] if isinstance(binary, str) else list(binary or [])
     for candidate in binaries:
@@ -67,6 +70,8 @@ def build_app_command(
         if action == "install":
             cmd.append("--needed")
         cmd.append(package)
+        if action == "install":
+            cmd.extend(app.get("dependencies", []))
         return cmd, None, 0
 
     if method == "aur":

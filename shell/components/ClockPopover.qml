@@ -13,7 +13,8 @@ PanelWindow {
     property bool forecast: false
     property date today: new Date()
     property date month: today
-    readonly property int offset: (new Date(month.getFullYear(), month.getMonth(), 1).getDay() + 6) % 7
+    readonly property bool sunday: Config.nested("region","week","Monday")==="Sunday"
+    readonly property int offset: (new Date(month.getFullYear(), month.getMonth(), 1).getDay() + (sunday?0:6)) % 7
     function showWeather(value) {
         forecast = value
         today = new Date()
@@ -108,7 +109,7 @@ PanelWindow {
                         color: current ? Theme.accent : "transparent"
                         Label {
                             anchors.centerIn: parent
-                            text: parent.index < 7 ? ["Mo","Tu","We","Th","Fr","Sa","Su"][parent.index] : parent.dateValue.getDate()
+                            text: parent.index < 7 ? ["Mo","Tu","We","Th","Fr","Sa","Su"][(parent.index+(panel.sunday?6:0))%7] : parent.dateValue.getDate()
                             color: parent.current ? Theme.onAccent : parent.index < 7 ? Theme.fgMuted
                                 : parent.dateValue.getMonth() === panel.month.getMonth() ? Theme.fg : Theme.fgSubtle
                             opacity: parent.index >= 7 && parent.dateValue.getMonth() !== panel.month.getMonth() ? 0.55 : 1
@@ -130,7 +131,7 @@ PanelWindow {
                 Label {
                     visible: !!parent.now
                     color: Theme.fgMuted
-                    text: parent.now ? "Feels like " + Math.round(parent.now.apparent_temperature) + "°    Wind " + Math.round(parent.now.wind_speed_10m) + " km/h" : ""
+                    text: parent.now ? "Feels like " + panel.weather.degrees(parent.now.apparent_temperature) + "°    Wind " + Math.round(parent.now.wind_speed_10m) + " km/h" : ""
                 }
                 Rectangle { Layout.fillWidth: true; height: 1; color: Theme.hairline }
                 RowLayout {
@@ -158,8 +159,8 @@ PanelWindow {
                         Label { Layout.preferredWidth: 50; text: parent.index ? Qt.formatDate(new Date(parent.modelData + "T12:00:00"), "ddd") : "Today" }
                         Label { Layout.fillWidth: true; text: panel.weather.condition(parent.days.weather_code[parent.index]); elide: Text.ElideRight }
                         Label { color: Theme.fgMuted; text: (parent.days.precipitation_probability_max[parent.index] ?? "–") + "%" }
-                        Label { Layout.preferredWidth: 32; horizontalAlignment: Text.AlignRight; color: Theme.fgMuted; text: Math.round(parent.days.temperature_2m_min[parent.index]) + "°" }
-                        Label { Layout.preferredWidth: 32; horizontalAlignment: Text.AlignRight; text: Math.round(parent.days.temperature_2m_max[parent.index]) + "°" }
+                        Label { Layout.preferredWidth: 32; horizontalAlignment: Text.AlignRight; color: Theme.fgMuted; text: panel.weather.degrees(parent.days.temperature_2m_min[parent.index]) + "°" }
+                        Label { Layout.preferredWidth: 32; horizontalAlignment: Text.AlignRight; text: panel.weather.degrees(parent.days.temperature_2m_max[parent.index]) + "°" }
                     }
                 }
                 RowLayout {

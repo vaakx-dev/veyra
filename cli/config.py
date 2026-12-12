@@ -19,7 +19,9 @@ from cli.theme import sync_theme_files
 
 
 def sync_input_settings() -> None:
-    options = load_resolved("config.json").get("input", {})
+    settings = load_resolved("config.json")
+    options = settings.get("input", {})
+    focus = 'focus-follows-mouse max-scroll-amount="0%"' if settings.get("desktop", {}).get("focus", True) else ""
     if not isinstance(options, dict):
         options = {}
 
@@ -35,7 +37,12 @@ def sync_input_settings() -> None:
     layout = options.get("layout", "us")
     if layout not in ("us", "gb", "de", "fr", "es"):
         layout = "us"
+    mouse = ['accel-profile "flat"'] if options.get("acceleration") is False else []
+    if options.get("leftHanded"):
+        mouse.append("left-handed")
+    from cli.desktop import layout as desktop_layout
     content = f'''input {{
+    {focus}
     keyboard {{
         xkb {{ layout "{layout}"; }}
         repeat-delay {delay}
@@ -45,10 +52,13 @@ def sync_input_settings() -> None:
         {"; ".join(pad)}{";" if pad else ""}
         accel-speed {speed:.2f}
     }}
-    mouse {{ accel-speed {speed:.2f}; }}
+    mouse {{
+        accel-speed {speed:.2f}
+        {"; ".join(mouse)}{";" if mouse else ""}
+    }}
 }}
 '''
-    atomic_write_text(user_config_dir() / "niri-input.kdl", content)
+    atomic_write_text(user_config_dir() / "niri-input.kdl", content + desktop_layout(settings))
 
 
 CONFIG_PRESETS: dict[str, dict[str, Any]] = {
@@ -208,6 +218,13 @@ def cmd_config(args: list[str]) -> int:
             return 1
         key = args[1]
         value = parse_typed_value(args[2])
+        if key in ("startup.enabled","notifications.blocked"):
+            try:
+                value = json.loads(args[2])
+                if not isinstance(value,list) or not all(isinstance(x,str) for x in value):
+                    raise ValueError
+            except ValueError:
+                return 1
         existing = load_user_override("config.json")
         try:
             updated = set_nested_key(existing, key, value)
@@ -216,7 +233,7 @@ def cmd_config(args: list[str]) -> int:
             return 1
         target = user_config_dir() / "config.json"
         atomic_write_json(target, updated)
-        if key.startswith("input."):
+        if key.startswith(("input.", "desktop.", "accessibility.cursor")):
             sync_input_settings()
         print(f"Set {key} = {value!r} in {target}")
         return 0

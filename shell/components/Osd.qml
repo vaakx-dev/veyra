@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import Quickshell.Io
 import "../config"
 
@@ -24,7 +25,13 @@ Item {
         hideTimer.restart()
     }
 
+    Timer {
+        id: feedback
+        interval: 120
+        onTriggered: Quickshell.execDetached([Config.cliPath,"preferences","sound"])
+    }
     function _presentVolume(pct, isMuted) {
+        if (!isMuted && Config.nested("sound","feedback",false)) feedback.restart()
         const clamped = Math.max(0, Math.min(100, Math.round(pct)))
         if (sysStatus) {
             sysStatus.applyVolume(clamped, isMuted)

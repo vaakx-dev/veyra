@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import Quickshell.Io
 import "../config"
 
 PanelWindow {
@@ -18,7 +19,40 @@ PanelWindow {
     readonly property alias query: panel.query
     property var filtered: []
 
-    readonly property var shortcuts: [
+    property var remaps: ({})
+    FileView {
+        path: Config.userDir+"/shortcuts.json"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            try { overlay.remaps=JSON.parse(text()) }
+            catch (_) { overlay.remaps=({}) }
+            if (overlay.opened) overlay.refreshFiltered()
+        }
+        onLoadFailed: overlay.remaps=({})
+    }
+    function resolved(keys) {
+        if (!Object.keys(remaps).length) return keys
+        const names={Enter:"Return",Esc:"Escape","[":"BracketLeft","]":"BracketRight",",":"Comma",
+            "-":"Minus","=":"Equal",PageUp:"Page_Up",PageDown:"Page_Down"}
+        const base=keys.slice(0,keys.indexOf(" / ")>=0?keys.indexOf(" / "):keys.length)
+        const prefix=base.slice(0,base.lastIndexOf("+")+1)
+        let parts=keys.split(" / ").map((key,i)=>i && !key.includes("+") ? prefix+key : key)
+        if (base.endsWith("1..9")) parts=Array.from({length:9},(_,i)=>prefix+(i+1))
+        if (base==="XF86AudioRaise") parts=["XF86AudioRaiseVolume","XF86AudioLowerVolume"]
+        if (base==="XF86MonBrightnessUp") parts=[base,"XF86MonBrightnessDown"]
+        let changed=false
+        const mapped=parts.map(part=>{
+            const code=part.split("+").map(k=>names[k]||k).join("+").replace(/^Super[+]/,"Mod+")
+            if (!remaps[code]) return part
+            changed=true
+            return remaps[code].replace(/^Mod[+]/,"Super+")
+        })
+        return changed ? mapped.join(" / ") : keys
+    }
+    readonly property var shortcuts: defaults.map(item=>Object.assign({},item,{keys:resolved(item.keys)}))
+    readonly property var defaults: [
         {
             category: "Core",
             label: "Open App Launcher",

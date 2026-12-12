@@ -12,6 +12,14 @@ import "../ui" as Ui
 
 FloatingWindow {
     id: panel
+    required property var notices
+    function report(text) { store.showStatus(text) }
+    Preferences { id: prefs; panel: panel }
+    function supported(i) {
+        if (i===3) return !!quick.adapter
+        if (i===2) return !!quick.wifi || prefs.caps.nmcli || !!prefs.schemas.proxy
+        return true
+    }
     required property var weather
     required property var controls
     required property var quick
@@ -33,6 +41,7 @@ FloatingWindow {
     onClosed: open = false
     onOpenChanged: {
         if (open) {
+            prefs.refresh()
             display.refresh()
             if (page === 9) associations.running = true
             quick.refreshBrightness()
@@ -143,7 +152,10 @@ FloatingWindow {
             if (sink) Pipewire.preferredDefaultAudioSink = next
             else Pipewire.preferredDefaultAudioSource = next
         }))
-        rows.push(level(sink ? "Volume" : "Input level",Math.round(node.audio.volume*100),v=>node.audio.volume=v/100))
+        rows.push(level(sink ? "Volume" : "Input level",Math.round(node.audio.volume*100),v=>{
+            node.audio.volume=v/100
+            if (sink && Config.nested("sound","feedback",false)) Quickshell.execDetached([Config.cliPath,"preferences","sound"])
+        }))
         rows.push(toggleRow(sink ? "Mute output" : "Mute microphone",node.audio.muted,v=>node.audio.muted=v))
         return rows
     }
@@ -168,36 +180,56 @@ FloatingWindow {
         } else rows.push(link("Display information unavailable","Retry",()=>display.refresh()))
         rows.push(section("Brightness and colour"))
         if (quick.brightness>=0) rows.push(level("Brightness",quick.brightness,v=>quick.setBrightness(Math.max(1,v))))
-        rows.push(toggleRow("Night light",controls.nightEnabled,()=>controls.toggleNight()))
+        if (prefs.caps.wlsunset) {
+            rows.push(toggleRow("Night light",controls.nightEnabled,()=>controls.toggleNight()),
+                prefs.pick("Schedule","night.schedule",weather.place?["Manual","Sunset","Custom"]:["Manual","Custom"],"Manual"))
+            if (Config.nested("night","schedule","Manual")==="Custom")
+                for (const [key,label,initial] of [["start","Start","18:00"],["end","End","06:00"]])
+                    rows.push(prefs.edit(label,Config.nested("night",key,initial),v=>{
+                        if (/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) set("night."+key,v)
+                        else report("Use 24-hour time, such as 18:30")
+                    },"HH:mm"))
+        }
         return rows
     }
     function rows(i) {
         if (!open) return []
         switch(i) {
         case 0: return displayRows()
-        case 1: return audioRows(true).concat(audioRows(false))
+        case 1: return [...(sys.pwSink?.audio?audioRows(true):[]),...(mic?.audio?audioRows(false):[]),
+            ...prefs.schema("System sounds","systemSounds"),
+            ...(prefs.caps["pw-play"] && sys.pwSink?.audio?[prefs.toggle("Volume feedback","sound.feedback")]:[])]
         case 2: return [
-            section("Wireless"),
-            quick.wifi && Networking.wifiHardwareEnabled ? toggleRow("Wi-Fi",Networking.wifiEnabled,v=>Networking.wifiEnabled=v)
-                : fact("Wi-Fi","Unavailable"),
-            link("Available networks",quick.connected?.name || "Browse",()=>quick.openPopover(false,"Wi-Fi")),
-            section("NetworkManager"),link("Ethernet, IP, DNS and VPN","Edit connections",()=>terminal(["nmtui","edit"])),
-            link("Network devices","View status",()=>terminal(["nmcli","device","status"]))]
-        case 3: return quick.adapter ? [
-            section("Radio"),toggleRow("Bluetooth",quick.adapter.enabled,v=>quick.adapter.enabled=v),
-            link("Nearby devices","Search and pair",()=>quick.openPopover(false,"Bluetooth")),
-            section("Paired devices"),...quick.adapter.devices.values.filter(d=>d.paired).map(d=>
-                toggleRow(d.name,d.connected,v=>d.connected=v))] : [fact("Bluetooth","No adapter detected")]
+            ...(quick.wifi && Networking.wifiHardwareEnabled ? [section("Wireless"),
+                toggleRow("Wi-Fi",Networking.wifiEnabled,v=>Networking.wifiEnabled=v),
+                link("Available networks",quick.connected?.name || "Browse",()=>quick.openPopover(false,"Wi-Fi"))]:[]),
+            ...prefs.connections(),
+            ...(prefs.caps.nmcli ? [link("Network devices","View status",()=>terminal(["nmcli","device","status"]))]:[])]
+        case 3: {
+            const adapter=quick.adapter
+            if (!adapter) return []
+            const rows=[section("Radio"),toggleRow("Bluetooth",adapter.enabled,v=>adapter.enabled=v)]
+            if (adapter.enabled) {
+                rows.push(toggleRow("Discoverable",adapter.discoverable,v=>adapter.discoverable=v),
+                    link("Nearby devices","Search and pair",()=>quick.openPopover(false,"Bluetooth")))
+                for (const d of adapter.devices.values.filter(d=>d.paired))
+                    rows.push(section(d.name),toggleRow("Connected",d.connected,v=>d.connected=v),
+                        {kind:"forget",label:"Remove pairing",value:"Forget",apply:()=>d.forget()})
+            }
+            return rows
+        }
         case 4: {
             const profiles = { "Power saver":PowerProfile.PowerSaver, Balanced:PowerProfile.Balanced }
             if (PowerProfiles.hasPerformanceProfile) profiles.Performance=PowerProfile.Performance
-            const rows = [section("Power mode"),choice("Profile",Object.keys(profiles),quick.powerMode,v=>PowerProfiles.profile=profiles[v])]
+            const rows = [section("Power mode")]
+            if (prefs.caps.profiles) rows.push(choice("Profile",Object.keys(profiles),quick.powerMode,v=>PowerProfiles.profile=profiles[v]))
+            rows.push(...prefs.power(profiles))
             if (sys.hasBattery) rows.push(section("Battery"),fact(sys.batteryState,sys.batteryPercent+"%"),
                 fact("Estimated time",sys.batteryEstimate || "—"))
             if (sys.liveBattery) rows.push(fact("Energy",sys.battery.energy.toFixed(1)+" / "+sys.battery.energyCapacity.toFixed(1)+" Wh"),
                 fact("Power",Math.abs(sys.battery.changeRate).toFixed(1)+" W"))
             if (sys.batteryHealth) rows.push(fact("Battery health",sys.batteryHealth.split(" ")[0]))
-            rows.push(section("Screen and sleep"),fact("Automatic lock","5 minutes"),link("Lock session","Lock now",()=>panel.lockNow()))
+            rows.push(...prefs.idle(),link("Lock session","Lock now",()=>panel.lockNow()))
             return rows
         }
         case 5: {
@@ -206,39 +238,60 @@ FloatingWindow {
                 choice("Repeat delay",["250 ms","500 ms","750 ms"],Config.nested("input","repeatDelay",250)+" ms",v=>set("input.repeatDelay",parseInt(v))),
                 choice("Repeat rate",["20","35","50","75"],Config.nested("input","repeatRate",35),v=>set("input.repeatRate",v))]
             if(controls.light>=0) rows.push(link("Keyboard backlight","Level "+controls.light,()=>controls.cycleKeyboard()))
-            return rows.concat([section("Mouse and touchpad"),level("Pointer speed",Config.nested("input","pointerSpeed",50),v=>set("input.pointerSpeed",v)),
-                inputToggle("Tap to click","tap"),inputToggle("Natural scrolling","natural"),inputToggle("Disable while typing","dwt")])
+            if (!prefs.caps.keyboard) rows.length=0
+            if (prefs.caps.mouse || prefs.caps.touchpad) rows.push(section("Pointer"),
+                level("Pointer speed",Config.nested("input","pointerSpeed",50),v=>set("input.pointerSpeed",v)))
+            if (prefs.caps.mouse) rows.push(inputToggle("Mouse acceleration","acceleration"),prefs.toggle("Left-handed mouse","input.leftHanded"))
+            if (prefs.caps.touchpad) rows.push(section("Touchpad"),inputToggle("Tap to click","tap"),
+                inputToggle("Natural scrolling","natural"),inputToggle("Disable while typing","dwt"))
+            return rows
         }
-        case 6: return [link("Search all shortcuts","Open guide",()=>panel.shortcuts()),...bindings.map(b=>fact(b.label,b.keys))]
+        case 6: return [link("Search all shortcuts","Open guide",()=>panel.shortcuts()),section("Mod is Super · Clear to restore the default"),
+            ...prefs.keys.map(b=>prefs.edit(b.label,b.value,v=>prefs.run("shortcut",b.default,v),b.default!==b.value?b.default:""))]
         case 7: return [section("Bar"),choice("Position",["Top","Bottom"],Config.barPosition==="top"?"Top":"Bottom",v=>store.setBarPosition(v.toLowerCase())),
             {kind:"step",label:"Bar height",value:Config.barHeight,min:24,max:44,apply:d=>store.stepBarHeight(d*2)},
             clockRow(),toggleRow("Reveal extra controls on hover",Config.nested("bar","reveal",true),v=>set("bar.reveal",v)),
             section("Weather"),{kind:"city",label:"Weather location"},section("Launcher"),
             toggleRow("Show app descriptions",Config.launcherShowDescriptions,v=>set("launcher.showDescriptions",v)),
-            section("Workspaces"),fact("Ready workspaces","4"),link("Layout and window rules","Edit niri.kdl",()=>edit(Config.userDir+"/niri.kdl"))]
+            section("Workspaces"),prefs.pick("Ready workspaces","desktop.workspaces",["1","2","3","4","5","6","7","8","9"],4),
+            prefs.toggle("Focus follows mouse","desktop.focus",true),
+            prefs.pick("Centre focused window","desktop.center",["never","on-overflow","always"],"never"),link("Layout and window rules","Edit niri.kdl",()=>edit(Config.userDir+"/niri.kdl"))]
         case 8: return [section("Delivery"),toggleRow("Do not disturb",controls.quiet,v=>controls.quiet=v),
             choice("Panel width",["300 px","340 px","400 px"],Config.notificationWidth+" px",v=>set("notifications.width",parseInt(v))),
-            link("Notification history","Open",()=>panel.history())]
+            link("Notification history","Open",()=>panel.history()),
+            prefs.pick("Keep notifications","notifications.retention",["1 hour","1 day","1 week","Session"],"Session"),
+            prefs.toggle("Show urgent popups","notifications.urgent",true),
+            prefs.toggle("Show latest title on lock screen","notifications.preview"),
+            ...notices.sources.map(app=>prefs.member(app,"notifications.blocked",app,true))]
         case 9: return [section("Applications"),link("Installed applications","List packages",()=>terminal(["pacman","-Qe"])),
             link("Veyra app catalog","View catalog",()=>terminal([Config.cliPath,"apps","list"])),
-            section("Defaults"),...defaults.map(group=>choice(group.label,Object.keys(group.apps),group.current,
-                value=>changeApp(group,value)))]
+            section("Defaults"),...defaults.map(group => {
+                const names = Object.keys(group.apps)
+                if (names.length === 1 && group.current === "Unset")
+                    return link(group.label, "Use " + names[0], () => changeApp(group,names[0]))
+                return choice(group.label,names,group.current,value=>changeApp(group,value))
+            }),...prefs.startup()]
         case 10: return [section("Session"),link("Lock screen","Lock now",()=>panel.lockNow()),
             fact("Administrator requests","Review in the bar"),section("Clipboard"),
-            link("Search clipboard history","Open",()=>panel.clipboard()),section("Location"),
+            link("Search clipboard history","Open",()=>panel.clipboard()),...prefs.privacy(),section("Location"),
             fact("Weather city",weather.place?.name || "Off"),link("Change or clear location","Desktop",()=>navigate(7))]
         case 11: return [section("Reading"),{kind:"step",label:"Text size",value:Theme.fontSize,min:11,max:16,apply:d=>store.stepFontSize(d)},
+            prefs.toggle("High contrast","accessibility.contrast"),prefs.toggle("Large pointer","accessibility.cursor"),
+            ...prefs.schema("Sticky keys","stickykeys-enable"),...prefs.schema("Slow keys","slowkeys-enable"),
             section("Motion"),choice("Animation duration",["Off","120 ms","320 ms"],Theme.motionMs ? Theme.motionMs+" ms":"Off",
                 v=>store.setMotion(parseInt(v)||0)),link("Contrast and theme","Appearance",()=>panel.appearance())]
-        case 12: return [section("Region"),fact("System locale",Qt.locale().name),fact("Time zone",Qt.formatDateTime(new Date(),"tttt")),
-            link("Date and time synchronisation","View status",()=>terminal(["timedatectl","status"])),
+        case 12: return [...prefs.region(),
             section("Time"),clockRow(),link("Keyboard layout","Keyboard & mouse",()=>navigate(5))]
         case 13: return [section("Software"),link("Pending packages","View local list",()=>terminal(["pacman","-Qu"])),
             link("Veyra installation","Run diagnostics",()=>terminal([Config.cliPath,"doctor"])),
-            section("Recovery"),link("System snapshots","View snapshots",()=>terminal([Config.cliPath,"snapshot","list"])),
+            section("Recovery"),...prefs.maintenance(),link("System snapshots","View snapshots",()=>terminal([Config.cliPath,"snapshot","list"])),
             link("Home snapshots","View snapshots",()=>terminal([Config.cliPath,"snapshot","list","--config","home"]))]
         case 14: return [section("Device"),fact("Operating system","Veyra Linux · Arch"),fact("Kernel",systemInfo),
             fact("Desktop","Niri · Quickshell"),link("Storage","View usage",()=>terminal(["df","-h","/","/home"])),
+            ...(prefs.caps.hostname?[prefs.edit("Device name",prefs.caps.hostname,v=>prefs.system("hostname",v))]:[]),
+            ...(prefs.caps["trash-empty"]?[choice("Delete old trash",["Never","30 days","90 days"],prefs.get("maintenance.trash",0)?prefs.get("maintenance.trash",0)+" days":"Never",
+                v=>set("maintenance.trash",parseInt(v)||0),"Permanently removes older items each day")]:[]),
+            prefs.toggle("Record local maintenance diagnostics","maintenance.diagnostics"),
             section("Configuration"),link("Desktop preferences","config.json",()=>edit(Config.userPath)),
             link("Appearance overrides","theme.json",()=>edit(Theme.userPath)),link("Window manager","niri.kdl",()=>edit(Config.userDir+"/niri.kdl"))]
         }
@@ -250,6 +303,7 @@ FloatingWindow {
         if (!query || !open) return []
         const matches = []
         for (let i=0; i<pages.length; ++i) {
+            if (!supported(i)) continue
             const name = pages[i][0]
             if (name.toLowerCase().includes(query)) matches.push({name, i})
             rows(i).forEach((r,j) => {
@@ -361,6 +415,7 @@ FloatingWindow {
                                 id: category
                                 required property int index
                                 required property var modelData
+                                visible: panel.supported(index)
                                 width: menu.width
                                 Item {
                                     visible: [5,7,10,13].includes(category.index)
@@ -509,7 +564,7 @@ FloatingWindow {
                 width: parent.width
                 height: 36
                 color: Theme.surface
-                Label { anchors.centerIn: parent; text: store.statusText; color: Theme.danger }
+                Label { anchors.centerIn: parent; text: store.statusText; color: store.statusText==="Saved"?Theme.fg:Theme.danger }
             }
         }
     }

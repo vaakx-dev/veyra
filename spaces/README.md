@@ -2,18 +2,15 @@
 
 Agent Spaces run isolated headless Wayland sessions so coding agents and background GUI workflows operate with their own `WAYLAND_DISPLAY`, clipboard, pointer, and keyboard focus without interfering with the user's Niri desktop.
 
-## Architecture
+Select **Agent Spaces** under **Optional apps** during installation, or use `veyra apps install agent-spaces`. The bundle installs Sway, WayVNC, TigerVNC, wtype, grim, wl-clipboard and Xwayland Satellite. Shared desktop tools stay installed when the option is skipped. Installing missing packages requires access to the package repositories.
 
-- **Session Manager (`spaces/manager.py`)**:
-  - Validates slug names (`^[a-z0-9][a-z0-9_-]{0,31}$`) and assigns a dedicated `WAYLAND_DISPLAY=veyra-space-<name>`.
-  - Persists atomic JSON state under `$VEYRA_SPACES_DIR` (or `~/.config/veyra/spaces/<name>.json`) with resolution (`1920x1080` default), PID, status (`stopped` / `running`), isolated clipboard store, and VNC socket/port.
-  - Launches a headless Wayland compositor (`cage`, `labwc`, or `weston`) with `WLR_BACKENDS=headless`, `WLR_LIBINPUT_NO_DEVICES=1`, and `WAYLAND_DISPLAY=veyra-space-<name>`, paired with `wayvnc` bound to the space's local unix socket.
-  - Reconciles live process state via PID liveness checks.
-- **Agent Control Bridge (`spaces/bridge.py`)**:
-  - Builds a strictly scoped Wayland environment (`WAYLAND_DISPLAY`, `GDK_BACKEND=wayland`, `QT_QPA_PLATFORM=wayland`, `SDL_VIDEODRIVER=wayland`, `MOZ_ENABLE_WAYLAND=1`, `XDG_SESSION_DESKTOP=veyra-space`, `VEYRA_SPACE=<name>`) while stripping parent session sockets.
-  - Provides `exec`, `screenshot` (`grim`), `input` (`wtype`/`wlrctl`/`ydotool`), `clipboard` (`wl-paste`/`wl-copy`), and `attach` (`wlvncc`/`vncviewer` inside the user's Niri session).
-- **Quickshell UI (`shell/components/SpaceSwitcher.qml`, `shell/components/Bar.qml`)**:
-  - Polls `veyra space list --json` to display live running space counts in the top bar and manage spaces (create, start/stop, attach, destroy) from the switcher (`Mod+Tab`).
+## Session behaviour
+
+- Each space runs headless Sway in a private runtime directory. Veyra discovers the socket inside that directory and checks the requested resolution before starting WayVNC.
+- TigerVNC attaches through the private Unix socket. Clipboard sync with the viewer is disabled. Use the clipboard commands below to transfer text intentionally.
+- Keyboard input uses wtype. Pointer commands use the space’s own Sway IPC socket. Screenshots use grim.
+- Spaces isolate desktop interaction. Processes still run as your user with access to your files. Use a separate account or VM for untrusted applications.
+- Use Super+Tab for the space switcher. A space created with a previous backend needs to be stopped and started again.
 
 ## CLI Commands
 

@@ -966,6 +966,12 @@ class TestInstallerEndToEnd(unittest.TestCase):
 
         selected_ids = [app["id"] for app in plan["selected_apps"]]
         self.assertEqual(selected_ids, ["helix", "firefox"])
+        for pkg in ("sway","wayvnc","tigervnc"):
+            self.assertNotIn(pkg,plan["pacstrap_packages"])
+        config_payload["apps"] = ["agent-spaces"]
+        optional = build_install_plan(config=config_payload, repo_root=REPO_ROOT, dry_run=True)
+        for pkg in ("sway","wayvnc","tigervnc","grim","wtype","wl-clipboard","xwayland-satellite"):
+            self.assertEqual(optional["pacstrap_packages"].count(pkg),1)
         self.assertEqual(
             plan["skipped_apps"],
             [{"id": "magpie", "reason": "unavailable placeholder"}],

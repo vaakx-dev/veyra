@@ -10,6 +10,8 @@ jq
 btrfs-progs
 snapper
 snap-pac
+pacman-contrib
+trash-cli
 limine
 efibootmgr
 dosfstools
