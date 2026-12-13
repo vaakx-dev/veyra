@@ -106,6 +106,16 @@
       "package": "sway",
       "dependencies": ["wayvnc", "tigervnc", "wtype", "grim", "wl-clipboard", "xwayland-satellite"],
       "description": "Headless desktops with private input, clipboard, screenshots and a local viewer."
+    },
+    {
+      "id": "sand",
+      "name": "Sand",
+      "category": "ai",
+      "method": "placeholder",
+      "status": "unavailable",
+      "binary": "sand",
+      "notes": "Local checkout today; put `sand` on PATH or at `~/.local/bin/sand`, then run `veyra agents sand enable`.",
+      "description": "Multi-device agent workspace (placeholder — local checkout only until packaged)."
     }
   ]
 }

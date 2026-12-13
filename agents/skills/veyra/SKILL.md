@@ -22,6 +22,7 @@ description: Manage Veyra OS configuration, themes, apps, Btrfs snapshots, centr
 - `veyra config presets|preset <name>|set <key> <val>|reset` — manage layout presets and `config.json`
 - `veyra snapshot list|create [desc]|rollback <id>|delete <id>` — manage Snapper snapshots (`--config root|home`)
 - `veyra agents list|sync [--dry-run]` — inspect and sync central `AGENTS.md` and `skills/`
+- `veyra agents sand status|enable|disable|open|serve [--dry-run]` — manage opt-in Sand agent hub integration (`~/.sand/agents/veyra`) and launch Sand CLI
 - `veyra space ...` — manage isolated headless Wayland Agent Spaces
 
 ## Overrides (`~/.config/veyra/`)

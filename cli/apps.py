@@ -1,11 +1,22 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
 from typing import Any
 
-from cli.paths import CATALOG_PATH, format_command, load_json, split_dry_run
+from cli.paths import CATALOG_PATH, format_command, load_json, split_dry_run, user_home
+
+
+def find_app_binary(candidate: str) -> str | None:
+    found = shutil.which(candidate)
+    if found:
+        return found
+    local_bin = user_home() / ".local" / "bin" / candidate
+    if local_bin.is_file() and os.access(local_bin, os.X_OK):
+        return str(local_bin)
+    return None
 
 
 def detect_aur_helper() -> str | None:
@@ -29,17 +40,20 @@ def is_pacman_installed(package: str) -> bool:
 
 def app_status(app: dict[str, Any]) -> str:
     method = app.get("method")
+    binary = app.get("binary")
+    binaries = [binary] if isinstance(binary, str) else list(binary or [])
     if method == "placeholder":
+        for candidate in binaries:
+            if find_app_binary(candidate):
+                return "installed"
         return "placeholder"
     if method == "pacman" and app.get("dependencies"):
         packages = [app["package"], *app["dependencies"]]
         return "installed" if all(is_pacman_installed(pkg) for pkg in packages) else "available"
-    binary = app.get("binary")
-    binaries = [binary] if isinstance(binary, str) else list(binary or [])
     for candidate in binaries:
-        if shutil.which(candidate):
+        if find_app_binary(candidate):
             return "installed"
-    if shutil.which(app["id"]):
+    if find_app_binary(app["id"]):
         return "installed"
     package = app.get("package")
     if method in ("pacman", "aur") and package and is_pacman_installed(package):

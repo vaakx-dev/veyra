@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -496,6 +498,263 @@ class VeyraCliTestCase(unittest.TestCase):
         skill_names_after = [s["name"] for s in listed_after["skills"]]
         self.assertIn("veyra", skill_names_after)
         self.assertIn("custom-tool", skill_names_after)
+
+    def test_agents_sand_lifecycle_preservation_and_cli_detection(self) -> None:
+        clean_path = {"PATH": "/usr/bin:/bin"}
+        custom_veyra_dir = Path(self._tmp.name) / "custom-veyra"
+        custom_env = {**clean_path, "VEYRA_CONFIG_DIR": str(custom_veyra_dir)}
+
+        initial_json = self.run_cli("agents", "list", "--json", extra_env=custom_env)
+        self.assertEqual(initial_json.returncode, 0, initial_json.stderr)
+        initial_data = json.loads(initial_json.stdout)
+        self.assertEqual(initial_data["sand"]["state"], "disabled")
+        self.assertFalse(initial_data["sand"]["enabled"])
+        self.assertFalse(initial_data["sand"]["installed"])
+        self.assertIsNone(initial_data["sand"]["cli"])
+
+        no_cli_status = self.run_cli("agents", "sand", "status", "--json", extra_env=clean_path)
+        self.assertEqual(no_cli_status.returncode, 0, no_cli_status.stderr)
+        no_cli_data = json.loads(no_cli_status.stdout)
+        self.assertEqual(no_cli_data["state"], "disabled")
+        self.assertFalse(no_cli_data["installed"])
+        self.assertEqual(no_cli_data["runtime_status"], "unavailable")
+
+        no_cli_open = self.run_cli("agents", "sand", "open", "--dry-run", extra_env=clean_path)
+        self.assertNotEqual(no_cli_open.returncode, 0)
+        self.assertIn("not found", no_cli_open.stderr)
+
+        apps_without_sand = self.run_cli("apps", "list", extra_env=clean_path)
+        self.assertEqual(apps_without_sand.returncode, 0, apps_without_sand.stderr)
+        self.assertRegex(apps_without_sand.stdout, r"sand\s+ai\s+placeholder\s+placeholder")
+
+        install_sand = self.run_cli("apps", "install", "sand", "--dry-run", extra_env=clean_path)
+        self.assertNotEqual(install_sand.returncode, 0)
+        self.assertIn("Sand", install_sand.stderr)
+
+        dry_enable = self.run_cli("agents", "sand", "enable", "--dry-run", extra_env=custom_env)
+        self.assertEqual(dry_enable.returncode, 0, dry_enable.stderr)
+        self.assertIn("[dry-run]", dry_enable.stdout)
+        self.assertFalse((self.home_dir / ".sand").exists())
+
+        sync_first = self.run_cli("agents", "sync", extra_env=custom_env)
+        self.assertEqual(sync_first.returncode, 0, sync_first.stderr)
+        sync_second = self.run_cli("agents", "sync", extra_env=custom_env)
+        self.assertEqual(sync_second.returncode, 0, sync_second.stderr)
+        self.assertFalse((self.home_dir / ".sand").exists())
+
+        enabled = self.run_cli("agents", "sand", "enable", extra_env=custom_env)
+        self.assertEqual(enabled.returncode, 0, enabled.stderr)
+        sand_root = self.home_dir / ".sand"
+        sand_agents = sand_root / "agents"
+        marker = sand_agents / "veyra"
+        self.assertTrue(marker.is_file())
+        self.assertFalse(marker.is_symlink())
+        self.assertEqual(marker.read_text(encoding="utf-8"), "enabled\n")
+        self.assertEqual(stat.S_IMODE(os.lstat(sand_root).st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.lstat(sand_agents).st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.lstat(marker).st_mode), 0o600)
+
+        personal_agent = sand_agents / "AGENT.md"
+        personal_agent.write_text("# Local Sand instructions\n", encoding="utf-8")
+        personal_skill = sand_agents / "skill" / "personal" / "SKILL.md"
+        personal_skill.parent.mkdir(parents=True, exist_ok=True)
+        personal_skill.write_text("# Personal skill\n", encoding="utf-8")
+        personal_cfg = sand_root / "config.json"
+        personal_cfg.write_text('{"plugins":{"enabled":[]}}\n', encoding="utf-8")
+
+        enabled_again = self.run_cli("agents", "sand", "enable", extra_env=custom_env)
+        self.assertEqual(enabled_again.returncode, 0, enabled_again.stderr)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "enabled\n")
+
+        applied = self.run_cli("apply", extra_env=custom_env)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        resynced = self.run_cli("agents", "sync", extra_env=custom_env)
+        self.assertEqual(resynced.returncode, 0, resynced.stderr)
+        self.assertTrue(marker.is_file())
+        self.assertEqual(marker.read_text(encoding="utf-8"), "enabled\n")
+        for target in (
+            self.home_dir / ".claude" / "CLAUDE.md",
+            self.home_dir / ".codex" / "AGENTS.md",
+            self.home_dir / ".agents" / "AGENTS.md",
+        ):
+            self.assertEqual(target.resolve(), (custom_veyra_dir / "agents" / "AGENTS.md").resolve())
+
+        local_bin = self.home_dir / ".local" / "bin"
+        local_bin.mkdir(parents=True, exist_ok=True)
+        fake_sand = local_bin / "sand"
+        fake_sand.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = \"status\" ]; then echo 'Sand is running at http://127.0.0.1:5317'; exit 0; fi\n"
+            "echo \"sand:$*\"\n",
+            encoding="utf-8",
+        )
+        fake_sand.chmod(0o755)
+
+        with_cli_list = self.run_cli("agents", "list", extra_env=custom_env)
+        self.assertEqual(with_cli_list.returncode, 0, with_cli_list.stderr)
+        self.assertIn("[enabled ]", with_cli_list.stdout)
+        self.assertIn(str(fake_sand), with_cli_list.stdout)
+
+        with_cli_status = self.run_cli("agents", "sand", "status", "--json", extra_env=custom_env)
+        self.assertEqual(with_cli_status.returncode, 0, with_cli_status.stderr)
+        status_data = json.loads(with_cli_status.stdout)
+        self.assertEqual(status_data["state"], "enabled")
+        self.assertTrue(status_data["installed"])
+        self.assertEqual(status_data["cli"], str(fake_sand))
+        self.assertTrue(status_data["running"])
+        self.assertIn("http://127.0.0.1:5317", status_data["runtime_status"])
+
+        open_dry = self.run_cli("agents", "sand", "open", "--dry-run", extra_env=custom_env)
+        self.assertEqual(open_dry.returncode, 0, open_dry.stderr)
+        self.assertEqual(open_dry.stdout.strip(), f"{fake_sand} open")
+
+        serve_dry = self.run_cli("agents", "sand", "serve", "--dry-run", extra_env=custom_env)
+        self.assertEqual(serve_dry.returncode, 0, serve_dry.stderr)
+        self.assertEqual(serve_dry.stdout.strip(), f"{fake_sand} serve")
+
+        apps_with_sand = self.run_cli("apps", "list", extra_env=clean_path)
+        self.assertEqual(apps_with_sand.returncode, 0, apps_with_sand.stderr)
+        self.assertRegex(apps_with_sand.stdout, r"sand\s+ai\s+placeholder\s+installed")
+
+        dry_disable = self.run_cli("agents", "sand", "disable", "--dry-run", extra_env=custom_env)
+        self.assertEqual(dry_disable.returncode, 0, dry_disable.stderr)
+        self.assertIn("[dry-run]", dry_disable.stdout)
+        self.assertTrue(marker.is_file())
+
+        disabled = self.run_cli("agents", "sand", "disable", extra_env=custom_env)
+        self.assertEqual(disabled.returncode, 0, disabled.stderr)
+        self.assertFalse(marker.exists())
+        self.assertEqual(personal_agent.read_text(encoding="utf-8"), "# Local Sand instructions\n")
+        self.assertEqual(personal_skill.read_text(encoding="utf-8"), "# Personal skill\n")
+        self.assertEqual(personal_cfg.read_text(encoding="utf-8"), '{"plugins":{"enabled":[]}}\n')
+
+        disabled_again = self.run_cli("agents", "sand", "disable", extra_env=custom_env)
+        self.assertEqual(disabled_again.returncode, 0, disabled_again.stderr)
+
+    def test_agents_sand_rejects_symlinks_and_conflicts(self) -> None:
+        clean_path = {"PATH": "/usr/bin:/bin"}
+        sand_root = self.home_dir / ".sand"
+        sand_agents = sand_root / "agents"
+        marker = sand_agents / "veyra"
+
+        sand_agents.mkdir(parents=True, exist_ok=True)
+        marker.write_text("custom-user-value\n", encoding="utf-8")
+        self.assertNotEqual(self.run_cli("agents", "sand", "enable", extra_env=clean_path).returncode, 0)
+        self.assertNotEqual(self.run_cli("agents", "sand", "disable", extra_env=clean_path).returncode, 0)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "custom-user-value\n")
+        listed = json.loads(self.run_cli("agents", "list", "--json", extra_env=clean_path).stdout)
+        self.assertEqual(listed["sand"]["state"], "conflict")
+
+        marker.unlink()
+        marker.mkdir()
+        self.assertNotEqual(self.run_cli("agents", "sand", "enable", extra_env=clean_path).returncode, 0)
+        self.assertNotEqual(self.run_cli("agents", "sand", "disable", extra_env=clean_path).returncode, 0)
+        self.assertTrue(marker.is_dir())
+        marker.rmdir()
+
+        target = self.home_dir / "elsewhere"
+        target.write_text("enabled\n", encoding="utf-8")
+        marker.symlink_to(target)
+        self.assertNotEqual(self.run_cli("agents", "sand", "enable", extra_env=clean_path).returncode, 0)
+        self.assertNotEqual(self.run_cli("agents", "sand", "disable", extra_env=clean_path).returncode, 0)
+        self.assertTrue(marker.is_symlink())
+        marker.unlink()
+
+        real_agents_dir = self.home_dir / "real-agents"
+        real_agents_dir.mkdir()
+        sand_agents.rmdir()
+        sand_agents.symlink_to(real_agents_dir, target_is_directory=True)
+        self.assertNotEqual(self.run_cli("agents", "sand", "enable", extra_env=clean_path).returncode, 0)
+        self.assertNotEqual(self.run_cli("agents", "sand", "disable", extra_env=clean_path).returncode, 0)
+        listed_dir_link = json.loads(self.run_cli("agents", "list", "--json", extra_env=clean_path).stdout)
+        self.assertEqual(listed_dir_link["sand"]["state"], "conflict")
+        sand_agents.unlink()
+
+        real_sand_dir = self.home_dir / "real-sand"
+        real_sand_dir.mkdir()
+        sand_root.rmdir()
+        sand_root.symlink_to(real_sand_dir, target_is_directory=True)
+        self.assertNotEqual(self.run_cli("agents", "sand", "enable", extra_env=clean_path).returncode, 0)
+        self.assertNotEqual(self.run_cli("agents", "sand", "disable", extra_env=clean_path).returncode, 0)
+
+    def test_agents_sand_real_plugin_integration(self) -> None:
+        sand_repo = REPO_ROOT.parent / "sand"
+        agents_plugin = sand_repo / "server" / "plugins" / "agents.mjs"
+        node_bin = shutil.which("node")
+        if not agents_plugin.is_file() or not node_bin:
+            self.skipTest("Local Sand checkout or node binary unavailable")
+
+        custom_veyra_dir = Path(self._tmp.name) / "custom-veyra"
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "VEYRA_CONFIG_DIR": str(custom_veyra_dir),
+        }
+        self.assertEqual(self.run_cli("agents", "sync", extra_env=env).returncode, 0)
+        second_skill = custom_veyra_dir / "agents" / "skills" / "second-skill" / "SKILL.md"
+        second_skill.parent.mkdir(parents=True, exist_ok=True)
+        second_skill.write_text("# Second Veyra Skill\n", encoding="utf-8")
+
+        probe_script = (
+            "import 'tsx/esm';\n"
+            "const { createApp } = await import('drydock/browser');\n"
+            f"const {{ agents, agentsPlugin }} = await import({json.dumps(agents_plugin.as_uri())});\n"
+            "const app = createApp();\n"
+            f"app.plugin(agentsPlugin({json.dumps(str(self.home_dir / '.sand'))}, process.env));\n"
+            "await app.settled();\n"
+            "const result = await app.get(agents).discover();\n"
+            "await app.dispose();\n"
+            "console.log(JSON.stringify(result));\n"
+        )
+
+        def discover() -> dict[str, object]:
+            node_env = os.environ.copy()
+            node_env["HOME"] = str(self.home_dir)
+            node_env["XDG_CONFIG_HOME"] = str(self.xdg_config_home)
+            node_env["VEYRA_CONFIG_DIR"] = str(custom_veyra_dir)
+            proc = subprocess.run(
+                [node_bin, "--input-type=module", "-e", probe_script],
+                cwd=sand_repo,
+                capture_output=True,
+                text=True,
+                env=node_env,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return json.loads(proc.stdout)
+
+        before = discover()
+        self.assertIsNone(before["instructions"])
+        self.assertEqual(before["skills"], [])
+
+        self.assertEqual(self.run_cli("agents", "sand", "enable", extra_env=env).returncode, 0)
+        after_enable = discover()
+        self.assertEqual(
+            after_enable["instructions"]["path"],
+            str(custom_veyra_dir / "agents" / "AGENTS.md"),
+        )
+        enabled_skills = {item["name"]: item for item in after_enable["skills"]}
+        self.assertEqual(set(enabled_skills), {"veyra", "second-skill"})
+
+        local_agent = self.home_dir / ".sand" / "agents" / "AGENT.md"
+        local_agent.write_text("# Local Sand Override\n", encoding="utf-8")
+        local_veyra = self.home_dir / ".sand" / "agents" / "skill" / "veyra" / "SKILL.md"
+        local_veyra.parent.mkdir(parents=True, exist_ok=True)
+        local_veyra.write_text("# Local Veyra Skill Override\n", encoding="utf-8")
+
+        with_override = discover()
+        self.assertEqual(with_override["instructions"]["path"], str(local_agent))
+        self.assertEqual(with_override["instructions"]["markdown"], "# Local Sand Override\n")
+        override_skills = {item["name"]: item for item in with_override["skills"]}
+        self.assertEqual(set(override_skills), {"veyra", "second-skill"})
+        self.assertEqual(override_skills["veyra"]["path"], str(local_veyra))
+        self.assertEqual(override_skills["second-skill"]["path"], str(second_skill))
+
+        self.assertEqual(self.run_cli("agents", "sand", "disable", extra_env=env).returncode, 0)
+        after_disable = discover()
+        self.assertEqual(after_disable["instructions"]["path"], str(local_agent))
+        disabled_skills = {item["name"]: item for item in after_disable["skills"]}
+        self.assertEqual(set(disabled_skills), {"veyra"})
+        self.assertEqual(disabled_skills["veyra"]["path"], str(local_veyra))
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ def usage() -> str:
         "  preferences inspect                      List supported desktop settings\n"
         "  session                                  Run signed-in desktop jobs\n"
         "  apply [--dry-run]                        Deploy Veyra configs, agents, and theme\n"
-        "  agents [list|sync]                       Manage central AGENTS.md and shared skills\n"
+        "  agents [list|sync|sand]                  Manage central AGENTS.md, shared skills, and Sand\n"
         "  request /absolute/program [args...]      Request administrator approval in the bar\n"
         "  lock                                     Lock session via Quickshell IPC\n"
         "  update [--dry-run]                       Pull latest repo and re-sync theme\n"
