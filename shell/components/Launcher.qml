@@ -14,8 +14,10 @@ PanelWindow {
     property var results: []
 
     function toggle() {
-        open = !open
         if (open) {
+            close()
+        } else {
+            open = true
             panel.start()
             refreshResults()
         }
@@ -23,6 +25,14 @@ PanelWindow {
 
     function close() {
         open = false
+        results = []
+    }
+
+    function launchApp(appId) {
+        if (!appId) return
+        const app = DesktopEntries.byId(appId)
+            || (DesktopEntries.applications ? DesktopEntries.applications.values.find(a => a.id === appId) : null)
+        if (app) app.execute()
     }
 
     function scoreEntry(entry, q) {
@@ -75,7 +85,8 @@ PanelWindow {
                 continue
             }
             out.push({
-                application: app,
+                appId: app.id || "",
+                appIcon: app.icon || "",
                 label: app.name || "Unnamed",
                 category: Config.launcherShowDescriptions ? (app.genericName || app.comment || "") : ""
             })
@@ -89,6 +100,7 @@ PanelWindow {
         target: DesktopEntries.applications
         function onValuesChanged() {
             if (launcher.open) launcher.refreshResults()
+            else launcher.results = []
         }
     }
 
@@ -114,7 +126,7 @@ PanelWindow {
         onDismiss: launcher.close()
         onActivate: entry => {
             if (entry?.action === "settings") launcher.settingsRequested()
-            else if (entry) entry.application.execute()
+            else if (entry?.appId) launcher.launchApp(entry.appId)
             else if (emptyAction) Quickshell.execDetached(["sh", "-c", launcher.query.trim()])
             launcher.close()
         }

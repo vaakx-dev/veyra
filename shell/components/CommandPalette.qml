@@ -373,7 +373,7 @@ PanelWindow {
                 const name = app.name.toLowerCase()
                 if (!name.includes(q)) continue
                 scored.push({
-                    item: { application: app, label: app.name, category: "Application" },
+                    item: { appId: app.id || "", appIcon: app.icon || "", label: app.name, category: "Application" },
                     score: name === q ? 101 : name.startsWith(q) ? 82 : 62,
                     order: entries.length + scored.length
                 })
@@ -402,8 +402,10 @@ PanelWindow {
     function executeItem(item) {
         if (!item) return
         close()
-        if (item.application) {
-            item.application.execute()
+        if (item.appId) {
+            const app = DesktopEntries.byId(item.appId)
+                || (DesktopEntries.applications ? DesktopEntries.applications.values.find(a => a.id === item.appId) : null)
+            if (app) app.execute()
             return
         }
         if (item.clipId) {

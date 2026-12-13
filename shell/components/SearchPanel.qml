@@ -225,7 +225,7 @@ Rectangle {
             readonly property bool selected: index === panel.selection
             readonly property bool confirming: index === panel.confirming
             readonly property string hint: modelData.shortcut || modelData.keys || ""
-            readonly property bool actionable: !!(modelData.cmd || modelData.action || modelData.veyra || modelData.application || modelData.clipId)
+            readonly property bool actionable: !!(modelData.cmd || modelData.action || modelData.veyra || modelData.appId || modelData.clipId)
             width: list.width
             height: panel.rowHeight
             radius: Theme.radiusControl
@@ -252,13 +252,13 @@ Rectangle {
                 }
 
                 Item {
-                    visible: !!row.modelData.application
+                    visible: !!row.modelData.appId
                     Layout.preferredWidth: 18
                     Layout.preferredHeight: 18
                     Image {
                         id: appImage
                         anchors.fill: parent
-                        readonly property string original: row.modelData.application?.icon || ""
+                        readonly property string original: row.modelData.appIcon || ""
                         readonly property string iconName: original && !original.startsWith("/") && !Quickshell.hasThemeIcon(original)
                             ? original.replace(/\.(png|svg|xpm)$/i, "") : original
                         sourceSize: Qt.size(24, 24)
@@ -294,8 +294,8 @@ Rectangle {
 
                 Text {
                     visible: !!text && !row.confirming && row.width >= (row.modelData.keys ? Theme.sizeSm * 51 : 440)
-                    Layout.maximumWidth: row.width * (row.modelData.application ? 0.45 : 0.21)
-                    text: row.modelData.application || row.index === 0 || row.selected
+                    Layout.maximumWidth: row.width * (row.modelData.appId ? 0.45 : 0.21)
+                    text: row.modelData.appId || row.index === 0 || row.selected
                         || panel.entries[row.index - 1]?.category !== row.modelData.category
                         ? row.modelData.category || "" : ""
                     textFormat: Text.PlainText
@@ -307,7 +307,7 @@ Rectangle {
                 }
 
                 Text {
-                    visible: !panel.stackedKeys && !row.modelData.application && !row.modelData.clipId
+                    visible: !panel.stackedKeys && !row.modelData.appId && !row.modelData.clipId
                     text: row.confirming ? "Confirm" : row.hint
                     Layout.preferredWidth: row.width >= 440 ? (row.modelData.keys ? Math.ceil(Theme.sizeSm * 19.7) : 150) : Math.min(implicitWidth, row.width * 0.45)
                     Layout.maximumWidth: row.width * 0.46

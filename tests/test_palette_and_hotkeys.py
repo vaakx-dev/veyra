@@ -241,6 +241,28 @@ class TestCommandPaletteAndOverlays(unittest.TestCase):
         self.assertIn("function show(): void", source)
         self.assertIn("function hide(): void", source)
 
+    def test_search_models_do_not_store_raw_desktop_entries(self) -> None:
+        launcher_source = (REPO_ROOT / "shell" / "components" / "Launcher.qml").read_text(encoding="utf-8")
+        palette_source = PALETTE_QML_PATH.read_text(encoding="utf-8")
+        search_panel_source = (REPO_ROOT / "shell" / "components" / "SearchPanel.qml").read_text(encoding="utf-8")
+
+        for name, src in (
+            ("Launcher.qml", launcher_source),
+            ("CommandPalette.qml", palette_source),
+            ("SearchPanel.qml", search_panel_source),
+        ):
+            self.assertNotIn("application:", src, f"{name} must not store raw DesktopEntry objects")
+            self.assertIsNone(
+                re.search(r"\.(?:application)\b", src),
+                f"{name} must not dereference raw DesktopEntry objects",
+            )
+
+        self.assertIn("appId:", launcher_source)
+        self.assertIn("DesktopEntries.byId", launcher_source)
+        self.assertIn("appId:", palette_source)
+        self.assertIn("DesktopEntries.byId", palette_source)
+        self.assertIn("modelData.appId", search_panel_source)
+
 
 if __name__ == "__main__":
     unittest.main()
