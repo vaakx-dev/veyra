@@ -1034,6 +1034,7 @@ class TestInstallerEndToEnd(unittest.TestCase):
         self.assertIn("UTC", probe["timezones"])
         self.assertIn("us", probe["keymaps"])
         self.assertTrue(any(app["id"] == "claude-code" and app["source"] == "npm" for app in probe["apps"]))
+        self.assertTrue(any(app["id"] == "agy" and app["source"] == "script" for app in probe["apps"]))
 
         cfg = {
             "mode": "full-disk",
@@ -1100,7 +1101,7 @@ class TestInstallerEndToEnd(unittest.TestCase):
                 "timezone": "UTC",
                 "locale": "en_US.UTF-8",
                 "keymap": "us",
-                "apps": ["helix", "claude-code", "vscode"],
+                "apps": ["helix", "claude-code", "agy", "vscode"],
                 "hardware_probe": {
                     "cpuinfo": "vendor_id : AuthenticAMD\n",
                     "lspci": "01:00.0 VGA compatible controller: NVIDIA Corporation RTX 4070\n",
@@ -1197,6 +1198,10 @@ class TestInstallerEndToEnd(unittest.TestCase):
             self.assertIn("--no-audit", npm_calls[0])
             self.assertIn("--no-fund", npm_calls[0])
             self.assertIn("@anthropic-ai/claude-code", npm_calls[0])
+
+            script_calls = [c for c in cmds if "antigravity.google/cli/install.sh" in " ".join(c)]
+            self.assertEqual(len(script_calls), 1)
+            self.assertEqual(script_calls[0][:7], ["arch-chroot", str(mount_root), "su", "-s", "/bin/sh", "-", "jordan"])
 
             yay_calls = [c for c in cmds if "yay -S" in " ".join(c)]
             self.assertEqual(len(yay_calls), 1)

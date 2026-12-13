@@ -21,12 +21,12 @@
     },
     {
       "id": "agy",
-      "name": "Antigravity",
+      "name": "Antigravity CLI",
       "category": "ai",
-      "method": "aur",
-      "package": "antigravity",
-      "binary": "antigravity",
-      "description": "Antigravity agentic IDE and CLI (`agy`)."
+      "method": "script",
+      "command": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      "binary": "agy",
+      "description": "Google Antigravity terminal coding CLI (`agy`)."
     },
     {
       "id": "helix",

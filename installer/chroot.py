@@ -251,6 +251,7 @@ def _install_opt_in_apps_in_chroot(
         return
 
     npm_apps = [app for app in selected_apps if app.get("method") == "npm" and app.get("package")]
+    script_apps = [app for app in selected_apps if app.get("method") == "script" and app.get("command")]
     aur_apps = [app for app in selected_apps if app.get("method") == "aur" and app.get("package")]
 
     _configure_target_pacman_conf(mount_root)
@@ -304,6 +305,34 @@ def _install_opt_in_apps_in_chroot(
             )
         except RuntimeError as exc:
             _emit(progress_cb, {"type": "warn", "message": f"Failed to install npm opt-in apps: {exc}"})
+
+    for app in script_apps:
+        command = str(app["command"])
+        _emit(progress_cb, {"type": "log", "line": f"Installing script app: {app['name']}..."})
+        try:
+            _run_logged(
+                [
+                    "arch-chroot",
+                    mount_root,
+                    "su",
+                    "-s",
+                    "/bin/sh",
+                    "-",
+                    username,
+                    "-c",
+                    command,
+                ],
+                progress_cb=progress_cb,
+                timeout=timeout,
+            )
+        except RuntimeError as exc:
+            _emit(
+                progress_cb,
+                {
+                    "type": "warn",
+                    "message": f"Failed to install {app['name']}: {exc}",
+                },
+            )
 
     if aur_apps:
         yay_bin = Path(mount_root) / "usr" / "bin" / "yay"

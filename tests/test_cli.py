@@ -93,20 +93,28 @@ class VeyraCliTestCase(unittest.TestCase):
         self.assertEqual(pacman_install.returncode, 0, pacman_install.stderr)
         self.assertIn("sudo pacman -S --needed helix", pacman_install.stdout)
 
-        aur_install = self.run_cli("apps", "install", "agy", "--dry-run")
+        aur_install = self.run_cli("apps", "install", "vscode", "--dry-run")
         self.assertEqual(aur_install.returncode, 0, aur_install.stderr)
-        self.assertRegex(aur_install.stdout, r"(paru|yay) -S --needed antigravity")
+        self.assertRegex(aur_install.stdout, r"(paru|yay) -S --needed visual-studio-code-bin")
+
+        script_install = self.run_cli("apps", "install", "agy", "--dry-run")
+        self.assertEqual(script_install.returncode, 0, script_install.stderr)
+        self.assertIn("https://antigravity.google/cli/install.sh", script_install.stdout)
 
         npm_install = self.run_cli("apps", "install", "claude-code", "codex", "--dry-run")
         self.assertEqual(npm_install.returncode, 0, npm_install.stderr)
         self.assertIn("npm install -g @anthropic-ai/claude-code", npm_install.stdout)
         self.assertIn("npm install -g @openai/codex", npm_install.stdout)
 
-        remove_dry = self.run_cli("apps", "remove", "helix", "agy", "codex", "--dry-run")
+        remove_dry = self.run_cli("apps", "remove", "helix", "vscode", "codex", "--dry-run")
         self.assertEqual(remove_dry.returncode, 0, remove_dry.stderr)
         self.assertIn("sudo pacman -Rns helix", remove_dry.stdout)
-        self.assertRegex(remove_dry.stdout, r"(paru|yay) -Rns antigravity")
+        self.assertRegex(remove_dry.stdout, r"(paru|yay) -Rns visual-studio-code-bin")
         self.assertIn("npm uninstall -g @openai/codex", remove_dry.stdout)
+
+        remove_script = self.run_cli("apps", "remove", "agy", "--dry-run")
+        self.assertNotEqual(remove_script.returncode, 0)
+        self.assertIn("must be removed manually", remove_script.stderr)
 
         magpie = self.run_cli("apps", "install", "magpie", "--dry-run")
         self.assertNotEqual(magpie.returncode, 0)
