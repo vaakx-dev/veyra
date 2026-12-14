@@ -10,6 +10,8 @@ Item {
     property string placeholder: ""
     property string value: ""
     property int echoMode: TextInput.Normal
+    property int inputMethodHints: Qt.ImhNone
+    property int passwordMaskDelay: -1
     property string errorText: ""
     property bool hasError: errorText.length > 0
     property bool showHeader: label.length > 0 || secondaryLabel.length > 0
@@ -35,15 +37,11 @@ Item {
 
     function setText(nextValue) {
         const s = nextValue === undefined || nextValue === null ? "" : String(nextValue)
-        if (input.text !== s) {
-            input.text = s
-        }
+        if (input.text !== s) input.text = s
     }
 
     onValueChanged: {
-        if (input.text !== value) {
-            input.text = value
-        }
+        if (input.text !== value) input.text = value
     }
 
     ColumnLayout {
@@ -58,11 +56,8 @@ Item {
             Layout.preferredHeight: 16
             spacing: 8
 
-            Text {
+            Label {
                 text: field.label
-                color: Theme.fg
-                font.family: Theme.fontSans
-                font.pixelSize: Theme.sizeSm
                 verticalAlignment: Text.AlignVCenter
             }
 
@@ -71,7 +66,7 @@ Item {
                 Layout.preferredHeight: 16
                 implicitHeight: 16
 
-                Text {
+                Label {
                     anchors.fill: parent
                     horizontalAlignment: Text.AlignRight
                     verticalAlignment: Text.AlignVCenter
@@ -79,19 +74,17 @@ Item {
                     opacity: field.errorText.length > 0 ? 1.0 : 0.0
                     text: field.errorText
                     color: Theme.danger
-                    font.family: Theme.fontSans
                     font.pixelSize: Theme.sizeXs
                 }
 
-                Text {
+                Label {
                     anchors.fill: parent
                     horizontalAlignment: Text.AlignRight
                     verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight
                     opacity: field.errorText.length === 0 && field.secondaryLabel.length > 0 ? 1.0 : 0.0
                     text: field.secondaryLabel
-                    color: Theme.fg
-                    font.family: Theme.fontMono
+                    mono: true
                     font.pixelSize: Theme.sizeXs
                 }
             }
@@ -123,6 +116,8 @@ Item {
                 font.family: Theme.fontSans
                 font.pixelSize: field.fontSize
                 echoMode: field.echoMode
+                inputMethodHints: field.inputMethodHints
+                passwordMaskDelay: field.passwordMaskDelay
                 enabled: field.inputEnabled
                 clip: true
                 activeFocusOnTab: field.tabFocus && field.inputEnabled
@@ -130,14 +125,10 @@ Item {
                 KeyNavigation.backtab: field.backtabTarget
 
                 Component.onCompleted: {
-                    if (field.value.length > 0 && text !== field.value) {
-                        text = field.value
-                    }
+                    if (field.value.length > 0 && text !== field.value) text = field.value
                 }
 
-                onTextEdited: {
-                    field.edited(text)
-                }
+                onTextEdited: field.edited(text)
 
                 Keys.onReturnPressed: function(event) {
                     event.accepted = true
@@ -148,13 +139,11 @@ Item {
                     field.accepted()
                 }
 
-                Text {
+                Label {
                     anchors.fill: parent
                     verticalAlignment: Text.AlignVCenter
                     text: field.placeholder
-                    color: Theme.fgSubtle
-                    font.family: Theme.fontSans
-                    font.pixelSize: Theme.sizeSm
+                    subtle: true
                     visible: input.text.length === 0 && field.placeholder.length > 0
                 }
             }

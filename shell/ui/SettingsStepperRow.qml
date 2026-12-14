@@ -34,23 +34,19 @@ RowLayout {
             border.color: Theme.fgMuted
             Behavior on color { ColorAnimation { duration: Theme.motionMs } }
         }
-        contentItem: Text {
+        contentItem: Label {
             text: step.text
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
-            color: step.enabled ? Theme.fg : Theme.fgSubtle
+            subtle: !step.enabled
             opacity: step.enabled ? 1 : 0.55
-            font.family: Theme.fontSans
             font.pixelSize: Theme.sizeLg
         }
     }
 
-    Text {
+    Label {
         Layout.fillWidth: true
         text: row.labelText
-        color: Theme.fg
-        font.family: Theme.fontSans
-        font.pixelSize: Theme.sizeSm
         wrapMode: Text.WordWrap
     }
 
@@ -61,13 +57,11 @@ RowLayout {
         onClicked: row.decrement()
     }
 
-    Text {
+    Label {
         Layout.preferredWidth: 54
         horizontalAlignment: Text.AlignHCenter
         text: row.value + " px"
-        color: Theme.fgMuted
-        font.family: Theme.fontSans
-        font.pixelSize: Theme.sizeSm
+        muted: true
     }
 
     StepButton {

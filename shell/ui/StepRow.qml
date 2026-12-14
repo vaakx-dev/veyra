@@ -16,19 +16,17 @@ Item {
         anchors.fill: parent
         spacing: 8
 
-        Text {
+        Label {
             Layout.fillWidth: true
             text: stepRow.label
-            color: stepRow.status === "pending" ? Theme.fgSubtle : Theme.fg
-            font.family: Theme.fontSans
+            subtle: stepRow.status === "pending"
             font.pixelSize: Theme.sizeXs
             elide: Text.ElideRight
         }
 
-        Text {
+        Label {
             text: stepRow.status === "pending" ? "" : stepRow.status
             color: stepRow.status === "error" ? Theme.danger : Theme.fgSubtle
-            font.family: Theme.fontSans
             font.pixelSize: Theme.sizeXs
         }
     }

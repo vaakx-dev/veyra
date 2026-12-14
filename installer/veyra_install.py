@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -12,50 +11,19 @@ REPO_ROOT_DEFAULT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT_DEFAULT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT_DEFAULT))
 
-from installer.bootloader import build_bootloader_config
-from installer.chroot import (
-    _cleanup_mount,
-    _install_opt_in_apps_in_chroot,
-    add_mkinitcpio_modules,
-    configure_mkinitcpio_fast_compression,
-    enable_locale_in_gen,
-    persist_live_nm_connections,
-    set_chroot_passwords,
-    strip_fstab_subvolid,
-)
-from installer.disk import DiskPlan, execute_disk_plan
-from installer.hardware import NVIDIA_KMS_MODULES, HardwareProfile
+from installer.chroot import persist_live_nm_connections
+from installer.executor import execute_install_plan as _execute_install_plan
 from installer.network import connect_wifi, scan_wifi
-from installer.offline import (
-    _find_live_squashfs,
-    _install_base_system_offline,
-)
-from installer.pacman import (
-    LOCAL_REPO_DIR,
-    _configure_target_pacman_conf,
-    _ensure_mirrorlist,
-    _ensure_pacman_keyring,
-    run_pacstrap,
-)
+from installer.offline import _find_live_squashfs
+from installer.pacman import _ensure_mirrorlist, _ensure_pacman_keyring
 from installer.plan import (
-    _apply_bootloader_to_plan,
-    _detect_root_uuid,
     _run_preflight_checks,
     _serializable_plan,
     build_install_plan,
     format_install_plan,
 )
-from installer.probe import (
-    build_probe_payload,
-    load_app_catalog,
-)
-from installer.runner import (
-    INSTALL_STEPS,
-    ProgressCallback,
-    _emit,
-    _emit_step,
-    _run_logged,
-)
+from installer.probe import build_probe_payload, load_app_catalog
+from installer.runner import ProgressCallback
 from installer.tui import run_tui_wizard
 
 
@@ -64,156 +32,16 @@ def execute_install_plan(
     dry_run: bool = False,
     progress_cb: ProgressCallback | None = None,
 ) -> None:
-    disk_plan: DiskPlan = plan["disk_plan_obj"]
-    mount_root = plan["mount_root"]
-
-    if dry_run:
-        for idx in range(1, len(INSTALL_STEPS) + 1):
-            _emit_step(progress_cb, idx, "running")
-            _emit(progress_cb, {"type": "log", "line": f"[dry-run] {INSTALL_STEPS[idx - 1]}"})
-            _emit_step(progress_cb, idx, "done")
-        _emit(progress_cb, {"type": "done", "message": "Installation complete"})
-        return
-
-    _run_preflight_checks(plan)
-    mounted = False
-
-    try:
-        _emit_step(progress_cb, 1, "running")
-        execute_disk_plan(disk_plan, dry_run=False)
-        mounted = True
-
-        hw: HardwareProfile = plan["_hardware_obj"]
-        real_uuid = _detect_root_uuid(
-            disk_plan.root_partition,
-            dry_run=False,
-            override=plan.get("_root_uuid_override"),
-        )
-        _emit(progress_cb, {"type": "log", "line": f"Detected root Btrfs UUID: {real_uuid}"})
-        _emit_step(progress_cb, 1, "done")
-
-        _emit_step(progress_cb, 2, "running")
-        live_sfs = _find_live_squashfs()
-        if live_sfs is not None:
-            _install_base_system_offline(
-                mount_root=mount_root,
-                sfs_path=live_sfs,
-                hw=hw,
-                progress_cb=progress_cb,
-            )
-        else:
-            _emit(
-                progress_cb,
-                {
-                    "type": "log",
-                    "line": "No live squashfs image found; falling back to online pacstrap",
-                },
-            )
-            _ensure_mirrorlist(progress_cb=progress_cb)
-            _ensure_pacman_keyring(progress_cb=progress_cb)
-            local_repo_dir = Path(plan.get("_local_repo_dir") or str(LOCAL_REPO_DIR))
-            run_pacstrap(
-                mount_root=mount_root,
-                packages=plan["pacstrap_packages"],
-                local_repo_dir=local_repo_dir,
-                progress_cb=progress_cb,
-            )
-        _emit_step(progress_cb, 2, "done")
-
-        _emit_step(progress_cb, 3, "running")
-        fstab_proc = subprocess.run(
-            plan["genfstab_command"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        fstab_path = Path(mount_root) / "etc" / "fstab"
-        fstab_path.parent.mkdir(parents=True, exist_ok=True)
-        cleaned_fstab = strip_fstab_subvolid(fstab_proc.stdout)
-        with fstab_path.open("a", encoding="utf-8") as handle:
-            handle.write(cleaned_fstab)
-        _emit_step(progress_cb, 3, "done")
-
-        _emit_step(progress_cb, 4, "running")
-        esp_paths_override = plan.get("_esp_paths_override")
-        boot_root = Path(f"{mount_root}/boot")
-        if hw.microcode_image and not (boot_root / hw.microcode_image).is_file():
-            _emit(
-                progress_cb,
-                {
-                    "type": "log",
-                    "line": f"Microcode image {hw.microcode_image} not found in {boot_root}; omitting from limine.conf",
-                },
-            )
-        bootloader = build_bootloader_config(
-            root_uuid=real_uuid,
-            efi_partition=disk_plan.efi_partition,
-            mount_root=mount_root,
-            microcode_image=hw.microcode_image,
-            kernel_params=hw.kernel_params,
-            esp_root=boot_root if esp_paths_override is None else None,
-            existing_esp_paths=esp_paths_override,
-            is_uefi=hw.is_uefi,
-            mode=disk_plan.mode,
-            target_disk=disk_plan.target_disk,
-            boot_root=boot_root,
-        )
-        _apply_bootloader_to_plan(plan, bootloader)
-
-        for file_path, content in plan["files_to_write"].items():
-            target = Path(file_path)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
-
-        locale_gen_path = Path(mount_root) / "etc" / "locale.gen"
-        locale_gen_text = locale_gen_path.read_text(encoding="utf-8") if locale_gen_path.is_file() else ""
-        locale_gen_path.parent.mkdir(parents=True, exist_ok=True)
-        locale_gen_path.write_text(enable_locale_in_gen(locale_gen_text, plan["locale"]), encoding="utf-8")
-
-        _configure_target_pacman_conf(mount_root)
-
-        mkinitcpio_path = Path(mount_root) / "etc" / "mkinitcpio.conf"
-        if mkinitcpio_path.is_file():
-            mk_text = mkinitcpio_path.read_text(encoding="utf-8")
-            mk_text = configure_mkinitcpio_fast_compression(mk_text)
-            if "nvidia" in hw.gpu_vendors:
-                mk_text = add_mkinitcpio_modules(mk_text, NVIDIA_KMS_MODULES)
-            mkinitcpio_path.write_text(mk_text, encoding="utf-8")
-
-        persist_live_nm_connections(mount_root, progress_cb=progress_cb)
-        _emit_step(progress_cb, 4, "done")
-
-        _emit_step(progress_cb, 5, "running")
-        for cmd in plan["bootloader"]["install_commands"]:
-            _run_logged(cmd, progress_cb=progress_cb)
-        _emit_step(progress_cb, 5, "done")
-
-        _emit_step(progress_cb, 6, "running")
-        password = str(plan.get("_password") or "")
-        for cmd in plan["chroot_commands"]:
-            if len(cmd) >= 4 and cmd[2] == "hwclock":
-                subprocess.run(cmd, stdin=subprocess.DEVNULL, check=False)
-                continue
-            _run_logged(cmd, progress_cb=progress_cb)
-            if len(cmd) >= 3 and cmd[2] == "useradd" and password:
-                set_chroot_passwords(mount_root, plan["username"], password)
-        _emit_step(progress_cb, 6, "done")
-
-        _emit_step(progress_cb, 7, "running")
-        _install_opt_in_apps_in_chroot(
-            mount_root=mount_root,
-            username=plan["username"],
-            selected_apps=plan["selected_apps"],
-            progress_cb=progress_cb,
-        )
-        _emit_step(progress_cb, 7, "done")
-
-        _emit_step(progress_cb, 8, "running")
-        _emit_step(progress_cb, 8, "done")
-        _emit(progress_cb, {"type": "done", "message": "Installation complete"})
-    finally:
-        if mounted:
-            _cleanup_mount(mount_root)
+    _execute_install_plan(
+        plan,
+        dry_run=dry_run,
+        progress_cb=progress_cb,
+        run_preflight=_run_preflight_checks,
+        find_live_squashfs=_find_live_squashfs,
+        ensure_mirrorlist=_ensure_mirrorlist,
+        ensure_pacman_keyring=_ensure_pacman_keyring,
+        persist_nm_connections=persist_live_nm_connections,
+    )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -237,67 +65,48 @@ def _json_progress_emitter(event: dict[str, Any]) -> None:
     print(json.dumps(event), flush=True)
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
-    repo_root = args.repo_root.resolve()
+def _print_dry_run_plan(plan: dict[str, Any], as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(_serializable_plan(plan), indent=2))
+    else:
+        print(format_install_plan(plan), end="")
 
-    if args.probe_json:
-        payload = build_probe_payload(repo_root=repo_root)
-        print(json.dumps(payload))
-        return 0
 
-    if args.wifi_scan:
-        print(json.dumps(scan_wifi()))
-        return 0
-
-    if args.wifi_connect is not None:
-        password = args.wifi_password
-        if args.wifi_password_stdin:
-            password = sys.stdin.readline().rstrip("\r\n")
-        result = connect_wifi(args.wifi_connect, password)
-        print(json.dumps(result))
-        return 0 if result.get("ok") else 1
-
-    config_path = args.apply_config or args.config
-    if config_path is not None:
-        try:
-            config = json.loads(config_path.read_text(encoding="utf-8"))
-            plan = build_install_plan(config=config, repo_root=repo_root, dry_run=args.dry_run)
-        except Exception as exc:
-            if args.json_progress:
-                _json_progress_emitter({"type": "error", "message": str(exc)})
-                return 1
-            raise
-
+def _run_config_mode(args: argparse.Namespace, config_path: Path, repo_root: Path) -> int:
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        plan = build_install_plan(config=config, repo_root=repo_root, dry_run=args.dry_run)
+    except Exception as exc:
         if args.json_progress:
-            try:
-                execute_install_plan(plan, dry_run=args.dry_run, progress_cb=_json_progress_emitter)
-                return 0
-            except Exception as exc:
-                _json_progress_emitter({"type": "error", "message": str(exc)})
-                return 1
+            _json_progress_emitter({"type": "error", "message": str(exc)})
+            return 1
+        raise
 
-        if args.dry_run:
-            if args.as_json:
-                print(json.dumps(_serializable_plan(plan), indent=2))
-            else:
-                print(format_install_plan(plan), end="")
+    if args.json_progress:
+        try:
+            execute_install_plan(plan, dry_run=args.dry_run, progress_cb=_json_progress_emitter)
             return 0
+        except Exception as exc:
+            _json_progress_emitter({"type": "error", "message": str(exc)})
+            return 1
 
-        execute_install_plan(plan, dry_run=False)
-        print("Veyra Linux installation complete. Reboot to enter Limine.")
+    if args.dry_run:
+        _print_dry_run_plan(plan, args.as_json)
         return 0
 
+    execute_install_plan(plan, dry_run=False)
+    print("Veyra Linux installation complete. Reboot to enter Limine.")
+    return 0
+
+
+def _run_interactive_mode(args: argparse.Namespace, repo_root: Path) -> int:
     catalog = load_app_catalog(repo_root)
     if args.dry_run:
         config = run_tui_wizard(catalog=catalog, dry_run=True)
         if config is None:
             return 0
         plan = build_install_plan(config=config, repo_root=repo_root, dry_run=True)
-        if args.as_json:
-            print(json.dumps(_serializable_plan(plan), indent=2))
-        else:
-            print(format_install_plan(plan), end="")
+        _print_dry_run_plan(plan, args.as_json)
         return 0
 
     executed_in_tui = False
@@ -317,6 +126,31 @@ def main(argv: list[str] | None = None) -> int:
         execute_install_plan(plan, dry_run=False)
         print("Veyra Linux installation complete. Reboot to enter Limine.")
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    repo_root = args.repo_root.resolve()
+
+    if args.probe_json:
+        print(json.dumps(build_probe_payload(repo_root=repo_root)))
+        return 0
+
+    if args.wifi_scan:
+        print(json.dumps(scan_wifi()))
+        return 0
+
+    if args.wifi_connect is not None:
+        password = sys.stdin.readline().rstrip("\r\n") if args.wifi_password_stdin else args.wifi_password
+        result = connect_wifi(args.wifi_connect, password)
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
+
+    config_path = args.apply_config or args.config
+    if config_path is not None:
+        return _run_config_mode(args, config_path, repo_root)
+
+    return _run_interactive_mode(args, repo_root)
 
 
 if __name__ == "__main__":

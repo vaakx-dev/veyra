@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
@@ -15,22 +17,29 @@ Scope {
     property bool authenticating: false
     property string passwordBuffer: ""
     property string errorMessage: ""
-    readonly property string datePattern: ({"Day first":"dd/MM/yyyy","Month first":"MM/dd/yyyy",ISO:"yyyy-MM-dd"})[Config.nested("region","date","Long")] || "dddd, d MMMM"
-    readonly property string timePattern: Config.nested("bar","clock12",false) ? "h:mm AP" : "HH:mm"
+    readonly property string datePattern: ({"Day first": "dd/MM/yyyy", "Month first": "MM/dd/yyyy", ISO: "yyyy-MM-dd"})[Config.nested("region", "date", "Long")] || "dddd, d MMMM"
+    readonly property string timePattern: Config.nested("bar", "clock12", false) ? "h:mm AP" : "HH:mm"
     property string currentTime: Qt.formatTime(new Date(), timePattern)
     property string currentDate: Qt.formatDate(new Date(), datePattern)
     readonly property string username: Quickshell.env("USER") || "user"
+
+    function updateClock() {
+        const now = new Date()
+        currentTime = Qt.formatTime(now, timePattern)
+        currentDate = Qt.formatDate(now, datePattern)
+    }
 
     function lock() {
         passwordBuffer = ""
         errorMessage = ""
         authenticating = false
+        updateClock()
         locked = true
     }
 
     function submitPassword() {
         if (!locked || authenticating) return
-        if (passwordBuffer.length === 0) {
+        if (!passwordBuffer.length) {
             errorMessage = "Enter password"
             return
         }
@@ -43,11 +52,7 @@ Scope {
         interval: 1000
         running: lockRoot.locked
         repeat: true
-        onTriggered: {
-            const now = new Date()
-            lockRoot.currentTime = Qt.formatTime(now, lockRoot.timePattern)
-            lockRoot.currentDate = Qt.formatDate(now, lockRoot.datePattern)
-        }
+        onTriggered: lockRoot.updateClock()
     }
 
     PamContext {
@@ -56,11 +61,8 @@ Scope {
         user: lockRoot.username
 
         onPamMessage: {
-            if (this.responseRequired) {
-                this.respond(lockRoot.passwordBuffer)
-            } else if (this.messageIsError && this.message) {
-                lockRoot.errorMessage = this.message
-            }
+            if (this.responseRequired) this.respond(lockRoot.passwordBuffer)
+            else if (this.messageIsError && this.message) lockRoot.errorMessage = this.message
         }
 
         onCompleted: function(result) {
@@ -85,23 +87,20 @@ Scope {
             id: surface
             color: Theme.bg
 
-            Component.onCompleted: {
-                passInput.forceActiveFocus()
+            function resetInput() {
+                passField.setText("")
+                passField.inputItem.forceActiveFocus()
             }
+
+            Component.onCompleted: passField.inputItem.forceActiveFocus()
 
             Connections {
                 target: lockRoot
                 function onLockedChanged() {
-                    if (lockRoot.locked) {
-                        passInput.text = ""
-                        passInput.forceActiveFocus()
-                    }
+                    if (lockRoot.locked) surface.resetInput()
                 }
                 function onAuthenticatingChanged() {
-                    if (!lockRoot.authenticating && lockRoot.locked) {
-                        passInput.text = ""
-                        passInput.forceActiveFocus()
-                    }
+                    if (!lockRoot.authenticating && lockRoot.locked) surface.resetInput()
                 }
             }
 
@@ -114,31 +113,27 @@ Scope {
                     Layout.fillWidth: true
                     spacing: 4
 
-                    Text {
+                    Ui.Label {
                         Layout.alignment: Qt.AlignHCenter
                         text: lockRoot.currentTime
-                        color: Theme.fg
-                        font.family: Theme.fontSans
                         font.pixelSize: 52
                         font.weight: Font.Medium
                     }
 
-                    Text {
+                    Ui.Label {
                         Layout.alignment: Qt.AlignHCenter
                         text: lockRoot.currentDate
-                        color: Theme.fgMuted
-                        font.family: Theme.fontSans
+                        muted: true
                         font.pixelSize: Theme.fontSize
                     }
-                    Text {
+
+                    Ui.Label {
                         visible: !!lockRoot.preview
                         Layout.maximumWidth: 300
                         Layout.alignment: Qt.AlignHCenter
-                        textFormat: Text.PlainText
                         elide: Text.ElideRight
                         text: lockRoot.preview
-                        color: Theme.fgMuted
-                        font.family: Theme.fontSans
+                        muted: true
                         font.pixelSize: Theme.fontSize
                     }
                 }
@@ -150,7 +145,6 @@ Scope {
                     color: Theme.surface
                     border.color: Theme.hairline
                     border.width: Theme.borderWidth
-
                     Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
                     ColumnLayout {
@@ -162,82 +156,43 @@ Scope {
                         RowLayout {
                             Layout.fillWidth: true
 
-                            Text {
+                            Ui.Label {
                                 Layout.fillWidth: true
                                 elide: Text.ElideRight
                                 text: lockRoot.username
-                                color: Theme.fg
-                                font.family: Theme.fontSans
                                 font.pixelSize: Theme.sizeLg
                                 font.weight: Font.Medium
                             }
 
-                            Item { Layout.fillWidth: true }
-
-                            Text {
+                            Ui.Label {
                                 text: lockRoot.authenticating ? "Verifying..." : "Locked"
-                                color: Theme.fgMuted
-                                font.family: Theme.fontSans
+                                muted: true
                                 font.pixelSize: Theme.sizeXs
                             }
                         }
 
-                        Rectangle {
-                            Layout.fillWidth: true
-                            implicitHeight: 36
-                            radius: Theme.radiusControl
-                            color: "transparent"
-                            border.color: lockRoot.errorMessage.length ? Theme.danger : passInput.activeFocus ? Theme.fgMuted : Theme.hairline
-                            border.width: Theme.borderWidth
-
-                            Behavior on border.color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
-
-                            Text {
-                                anchors.left: parent.left
-                                anchors.leftMargin: 10
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "Password"
-                                color: Theme.fgMuted
-                                font.family: Theme.fontSans
-                                font.pixelSize: Theme.fontSize
-                                visible: passInput.text.length === 0
+                        Ui.TextField {
+                            id: passField
+                            placeholder: "Password"
+                            echoMode: TextInput.Password
+                            fieldHeight: 36
+                            hasError: lockRoot.errorMessage.length > 0
+                            inputEnabled: !lockRoot.authenticating
+                            onEdited: text => {
+                                lockRoot.passwordBuffer = text
+                                if (text.length > 0 && lockRoot.errorMessage.length > 0) lockRoot.errorMessage = ""
                             }
-
-                            TextInput {
-                                id: passInput
-                                Accessible.name: "Password"
-                                clip: true
-                                anchors.fill: parent
-                                anchors.leftMargin: 10
-                                anchors.rightMargin: 10
-                                verticalAlignment: TextInput.AlignVCenter
-                                echoMode: TextInput.Password
-                                enabled: !lockRoot.authenticating
-                                focus: true
-                                color: Theme.fg
-                                selectionColor: Theme.accent
-                                selectedTextColor: Theme.onAccent
-                                font.family: Theme.fontSans
-                                font.pixelSize: Theme.fontSize
-                                onTextChanged: {
-                                    lockRoot.passwordBuffer = text
-                                    if (text.length > 0 && lockRoot.errorMessage.length > 0) {
-                                        lockRoot.errorMessage = ""
-                                    }
-                                }
-                                onAccepted: lockRoot.submitPassword()
-                            }
+                            onAccepted: lockRoot.submitPassword()
                         }
 
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: Theme.gap
 
-                            Text {
+                            Ui.Label {
                                 Layout.fillWidth: true
                                 text: lockRoot.errorMessage
                                 color: Theme.danger
-                                font.family: Theme.fontSans
                                 font.pixelSize: Theme.sizeXs
                                 elide: Text.ElideRight
                                 visible: lockRoot.errorMessage.length > 0

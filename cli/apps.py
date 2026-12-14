@@ -43,22 +43,22 @@ def app_status(app: dict[str, Any]) -> str:
     binary = app.get("binary")
     binaries = [binary] if isinstance(binary, str) else list(binary or [])
     if method == "placeholder":
-        for candidate in binaries:
-            if find_app_binary(candidate):
-                return "installed"
-        return "placeholder"
+        return "installed" if any(find_app_binary(c) for c in binaries) else "placeholder"
     if method == "pacman" and app.get("dependencies"):
         packages = [app["package"], *app["dependencies"]]
         return "installed" if all(is_pacman_installed(pkg) for pkg in packages) else "available"
-    for candidate in binaries:
-        if find_app_binary(candidate):
-            return "installed"
-    if find_app_binary(app["id"]):
+    if any(find_app_binary(c) for c in (*binaries, app["id"])):
         return "installed"
     package = app.get("package")
     if method in ("pacman", "aur") and package and is_pacman_installed(package):
         return "installed"
     return "available"
+
+
+def _package_cmd(prefix: list[str], package: str, action: str, dependencies: list[str] | None = None) -> list[str]:
+    if action == "install":
+        return [*prefix, "-S", "--needed", package, *(dependencies or [])]
+    return [*prefix, "-Rns", package]
 
 
 def build_app_command(
@@ -69,40 +69,21 @@ def build_app_command(
 ) -> tuple[list[str] | None, str | None, int]:
     method = app.get("method")
     if method == "placeholder":
-        return (
-            None,
-            f"{app['name']} ({app['id']}) is not available yet: {app['description']}",
-            2,
-        )
+        return None, f"{app['name']} ({app['id']}) is not available yet: {app['description']}", 2
 
     package = app.get("package")
     if method == "pacman":
         if not package:
             return None, f"Missing package name for {app['id']}", 1
-        flag = "-S" if action == "install" else "-Rns"
-        cmd = ["sudo", "pacman", flag]
-        if action == "install":
-            cmd.append("--needed")
-        cmd.append(package)
-        if action == "install":
-            cmd.extend(app.get("dependencies", []))
-        return cmd, None, 0
+        return _package_cmd(["sudo", "pacman"], package, action, app.get("dependencies")), None, 0
 
     if method == "aur":
         if not package:
             return None, f"Missing package name for {app['id']}", 1
-        helper = detect_aur_helper()
+        helper = detect_aur_helper() or ("paru" if dry_run else None)
         if not helper:
-            if dry_run:
-                helper = "paru"
-            else:
-                return None, "No AUR helper found in PATH (install paru or yay).", 1
-        flag = "-S" if action == "install" else "-Rns"
-        cmd = [helper, flag]
-        if action == "install":
-            cmd.append("--needed")
-        cmd.append(package)
-        return cmd, None, 0
+            return None, "No AUR helper found in PATH (install paru or yay).", 1
+        return _package_cmd([helper], package, action), None, 0
 
     if method == "npm":
         if not package:
@@ -121,90 +102,97 @@ def build_app_command(
     return None, f"Unsupported install method: {method}", 1
 
 
+def _apps_list(apps: list[dict[str, Any]], rest: list[str]) -> int:
+    installed_only = False
+    category_filter: str | None = None
+    for token in rest:
+        if token == "--installed":
+            installed_only = True
+        elif not token.startswith("-"):
+            category_filter = token
+        else:
+            print(f"Unknown option: {token}", file=sys.stderr)
+            return 1
+
+    for app in apps:
+        if category_filter and app.get("category") != category_filter:
+            continue
+        status = app_status(app)
+        if installed_only and status != "installed":
+            continue
+        print(
+            f"{app['id']:<14} {app['category']:<14} {app['method']:<12} "
+            f"{status:<12} {app['description']}"
+        )
+    return 0
+
+
+def _apps_info(apps_by_id: dict[str, dict[str, Any]], rest: list[str]) -> int:
+    if not rest:
+        print("Usage: veyra apps info <app-id>", file=sys.stderr)
+        return 1
+    app = apps_by_id.get(rest[0])
+    if not app:
+        print(f"Unknown app: {rest[0]}", file=sys.stderr)
+        return 1
+    print(f"ID:          {app['id']}")
+    print(f"Name:        {app['name']}")
+    print(f"Category:    {app['category']}")
+    print(f"Method:      {app['method']}")
+    print(f"Status:      {app_status(app)}")
+    for label, field in (("Package:", "package"), ("Binary:", "binary"), ("Command:", "command")):
+        if app.get(field):
+            print(f"{label:<13}{app[field]}")
+    print(f"Description: {app['description']}")
+    if app.get("notes"):
+        print(f"Notes:       {app['notes']}")
+    return 0
+
+
+def _apps_install_or_remove(apps_by_id: dict[str, dict[str, Any]], action: str, rest: list[str]) -> int:
+    app_ids, dry_run = split_dry_run(rest)
+    if not app_ids:
+        print(f"Usage: veyra apps {action} <app-id...> [--dry-run]", file=sys.stderr)
+        return 1
+
+    planned: list[tuple[dict[str, Any], list[str]]] = []
+    for app_id in app_ids:
+        app = apps_by_id.get(app_id)
+        if not app:
+            print(f"Unknown app: {app_id}", file=sys.stderr)
+            return 1
+        cmd, err, code = build_app_command(app, action, dry_run=dry_run)
+        if err or not cmd:
+            print(err or f"Unable to {action} {app_id}", file=sys.stderr)
+            return code
+        planned.append((app, cmd))
+
+    for app, cmd in planned:
+        if dry_run:
+            print(format_command(cmd))
+            continue
+        print(f"Running: {format_command(cmd)}")
+        proc = subprocess.run(cmd, check=False)
+        if proc.returncode != 0:
+            return proc.returncode
+        if action == "install" and app.get("notes"):
+            print(f"Note ({app['id']}): {app['notes']}")
+    return 0
+
+
 def cmd_apps(args: list[str]) -> int:
     catalog = load_json(CATALOG_PATH)
     apps: list[dict[str, Any]] = catalog.get("apps", [])
     apps_by_id = {app["id"]: app for app in apps}
     action = args[0] if args else "list"
+    rest = args[1:] if args else []
 
     if action == "list":
-        installed_only = False
-        category_filter: str | None = None
-        for token in args[1:]:
-            if token == "--installed":
-                installed_only = True
-            elif not token.startswith("-"):
-                category_filter = token
-            else:
-                print(f"Unknown option: {token}", file=sys.stderr)
-                return 1
-
-        for app in apps:
-            if category_filter and app.get("category") != category_filter:
-                continue
-            status = app_status(app)
-            if installed_only and status != "installed":
-                continue
-            print(
-                f"{app['id']:<14} {app['category']:<14} {app['method']:<12} "
-                f"{status:<12} {app['description']}"
-            )
-        return 0
-
+        return _apps_list(apps, rest)
     if action == "info":
-        if len(args) < 2:
-            print("Usage: veyra apps info <app-id>", file=sys.stderr)
-            return 1
-        app = apps_by_id.get(args[1])
-        if not app:
-            print(f"Unknown app: {args[1]}", file=sys.stderr)
-            return 1
-        status = app_status(app)
-        print(f"ID:          {app['id']}")
-        print(f"Name:        {app['name']}")
-        print(f"Category:    {app['category']}")
-        print(f"Method:      {app['method']}")
-        print(f"Status:      {status}")
-        if app.get("package"):
-            print(f"Package:     {app['package']}")
-        if app.get("binary"):
-            print(f"Binary:      {app['binary']}")
-        if app.get("command"):
-            print(f"Command:     {app['command']}")
-        print(f"Description: {app['description']}")
-        if app.get("notes"):
-            print(f"Notes:       {app['notes']}")
-        return 0
-
+        return _apps_info(apps_by_id, rest)
     if action in ("install", "remove"):
-        app_ids, dry_run = split_dry_run(args[1:])
-        if not app_ids:
-            print(f"Usage: veyra apps {action} <app-id...> [--dry-run]", file=sys.stderr)
-            return 1
-
-        planned: list[tuple[dict[str, Any], list[str]]] = []
-        for app_id in app_ids:
-            app = apps_by_id.get(app_id)
-            if not app:
-                print(f"Unknown app: {app_id}", file=sys.stderr)
-                return 1
-            cmd, err, code = build_app_command(app, action, dry_run=dry_run)
-            if err or not cmd:
-                print(err or f"Unable to {action} {app_id}", file=sys.stderr)
-                return code
-            planned.append((app, cmd))
-
-        for app, cmd in planned:
-            if dry_run:
-                print(format_command(cmd))
-                continue
-            print(f"Running: {format_command(cmd)}")
-            proc = subprocess.run(cmd, check=False)
-            if proc.returncode != 0:
-                return proc.returncode
-            if action == "install" and app.get("notes"):
-                print(f"Note ({app['id']}): {app['notes']}")
-        return 0
+        return _apps_install_or_remove(apps_by_id, action, rest)
 
     print(
         "Usage: veyra apps [list [--installed] [category] | info <id> | "

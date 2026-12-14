@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "../config"
@@ -6,14 +7,7 @@ import "../ui" as Ui
 ColumnLayout {
     id: root
 
-    property var appCatalog: []
-    property var selectedApps: []
-
-    signal toggleAppRequested(string appId)
-
-    function isAppSelected(appId) {
-        return selectedApps.indexOf(appId) !== -1
-    }
+    required property OnboardingState setup
 
     anchors.fill: parent
     anchors.margins: 24
@@ -44,7 +38,7 @@ ColumnLayout {
         Item { Layout.fillWidth: true }
 
         Text {
-            text: root.selectedApps.length + " selected"
+            text: root.setup.selectedApps.length + " selected"
             color: Theme.fgMuted
             font.family: Theme.fontMono
             font.pixelSize: Theme.sizeXs
@@ -66,22 +60,25 @@ ColumnLayout {
             rowSpacing: 8
 
             Repeater {
-                model: root.appCatalog
+                model: root.setup.appCatalog
 
                 delegate: Rectangle {
+                    id: appItem
                     required property var modelData
-                    readonly property bool avail: !!modelData.available
-                    readonly property bool checked: avail && root.isAppSelected(modelData.id)
+                    readonly property bool avail: !!appItem.modelData.available
+                    readonly property bool checked: appItem.avail && root.setup.isAppSelected(appItem.modelData.id)
 
                     Layout.fillWidth: true
                     Layout.preferredWidth: 0
                     Layout.preferredHeight: 50
                     implicitHeight: 50
                     radius: Theme.radiusControl
-                    color: checked ? Theme.selection : (appArea.containsMouse && avail ? Theme.highlight : "transparent")
+                    color: appItem.checked
+                        ? Theme.selection
+                        : (appArea.containsMouse && appItem.avail ? Theme.highlight : "transparent")
                     border.color: activeFocus ? Theme.fgMuted : "transparent"
                     border.width: Theme.borderWidth
-                    opacity: avail ? 1.0 : 0.42
+                    opacity: appItem.avail ? 1.0 : 0.42
 
                     Behavior on color { ColorAnimation { duration: Theme.motionMs; easing.type: Easing.OutCubic } }
 
@@ -97,8 +94,8 @@ ColumnLayout {
                             Layout.preferredWidth: 14
                             Layout.preferredHeight: 14
                             radius: Theme.radiusInner
-                            color: checked ? Theme.fg : "transparent"
-                            border.color: checked ? Theme.fg : Theme.fgSubtle
+                            color: appItem.checked ? Theme.fg : "transparent"
+                            border.color: appItem.checked ? Theme.fg : Theme.fgSubtle
                             border.width: 1
 
                             Text {
@@ -108,7 +105,7 @@ ColumnLayout {
                                 font.family: Theme.fontMono
                                 font.pixelSize: 10
                                 font.weight: Font.Bold
-                                visible: checked
+                                visible: appItem.checked
                             }
                         }
 
@@ -118,7 +115,7 @@ ColumnLayout {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: modelData.name
+                                text: appItem.modelData.name
                                 color: Theme.fg
                                 font.family: Theme.fontSans
                                 font.pixelSize: Theme.fontSize
@@ -128,7 +125,7 @@ ColumnLayout {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: avail ? modelData.description : "Unavailable"
+                                text: appItem.avail ? appItem.modelData.description : "Unavailable"
                                 color: Theme.fgSubtle
                                 font.family: Theme.fontSans
                                 font.pixelSize: 10
@@ -137,7 +134,7 @@ ColumnLayout {
                         }
 
                         Ui.Badge {
-                            text: avail ? modelData.method : "n/a"
+                            text: appItem.avail ? appItem.modelData.method : "n/a"
                             badgeHeight: 18
                             horizontalPad: 10
                             fontSize: 10
@@ -149,9 +146,9 @@ ColumnLayout {
                         id: appArea
                         anchors.fill: parent
                         hoverEnabled: true
-                        enabled: avail
-                        cursorShape: avail ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: root.toggleAppRequested(modelData.id)
+                        enabled: appItem.avail
+                        cursorShape: appItem.avail ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: root.setup.toggleApp(appItem.modelData.id)
                     }
                 }
             }

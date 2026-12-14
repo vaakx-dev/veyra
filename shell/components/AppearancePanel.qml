@@ -3,12 +3,12 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic as Controls
-import QtQuick.Templates as T
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import "../config"
 import "../ui" as Ui
+import "./appearance" as Appearance
 
 PanelWindow {
     id: panel
@@ -42,7 +42,7 @@ PanelWindow {
             }
         }
         onExited: function(code) {
-            if (code !== 0) store.showStatus("Could not save terminal appearance.")
+            if (code !== 0) settingsStore.showStatus("Could not save terminal appearance.")
             if (panel.dismissPending) {
                 panel.dismissPending = false
                 Qt.callLater(panel.appearance, "dismiss")
@@ -56,21 +56,21 @@ PanelWindow {
         welcome = firstRun
         advanced = false
         open = true
-        store.statusText = ""
+        settingsStore.statusText = ""
         scroll.contentY = 0
         closeButton.forceActiveFocus(Qt.OtherFocusReason)
         if (Theme.motionMs > 0) reveal.restart()
     }
 
     function finish(setup) {
-        if (durationInput.activeFocus) closeButton.forceActiveFocus(Qt.OtherFocusReason)
+        if (advancedControls.durationFocused) closeButton.forceActiveFocus(Qt.OtherFocusReason)
         if (welcome) appearance("dismiss")
         if (setup) show(false)
         else open = false
     }
 
     SettingsStore {
-        id: store
+        id: settingsStore
         onSaved: panel.saved()
     }
 
@@ -80,19 +80,6 @@ PanelWindow {
     color: "transparent"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-
-    component Rule: Rectangle {
-        Layout.fillWidth: true
-        implicitHeight: 1
-        color: Theme.hairline
-    }
-
-    component Label: Text {
-        color: Theme.fg
-        font.family: Theme.fontSans
-        font.pixelSize: Theme.sizeSm
-        wrapMode: Text.WordWrap
-    }
 
     FocusScope {
         id: focusScope
@@ -135,39 +122,22 @@ PanelWindow {
                     Layout.topMargin: 14
                     Layout.bottomMargin: 14
 
-                    Label {
+                    Ui.Label {
                         Layout.fillWidth: true
                         text: panel.welcome ? "Welcome to Veyra" : "Appearance"
                         font.pixelSize: Theme.fontSize + 4
                         font.weight: Font.DemiBold
+                        wrapMode: Text.WordWrap
                     }
 
-                    T.Button {
+                    Ui.CloseButton {
                         id: closeButton
-                        Layout.preferredWidth: 32
-                        Layout.preferredHeight: 32
-                        hoverEnabled: true
-                        focusPolicy: Qt.StrongFocus
-                        Accessible.name: "Close"
-                        Keys.onReturnPressed: click()
-                        Keys.onEnterPressed: click()
-                        HoverHandler { cursorShape: Qt.PointingHandCursor }
-                        background: Rectangle {
-                            color: closeButton.hovered ? Theme.highlight : "transparent"
-                            radius: Theme.radiusControl
-                            border.width: closeButton.visualFocus ? 1 : 0
-                            border.color: Theme.fgMuted
-                        }
-                        UiIcon {
-                            name: "actions/close"
-                            anchors.centerIn: parent
-                            color: closeButton.hovered ? Theme.fg : Theme.fgMuted
-                        }
+                        buttonSize: 32
                         onClicked: panel.finish(false)
                     }
                 }
 
-                Rule { visible: !panel.welcome }
+                Ui.Rule { visible: !panel.welcome }
 
                 Flickable {
                     id: scroll
@@ -204,73 +174,24 @@ PanelWindow {
                         width: scroll.width - 40
                         spacing: 16
 
-                        Label {
+                        Ui.Label {
                             visible: panel.welcome
                             Layout.fillWidth: true
-                            color: Theme.fgMuted
+                            muted: true
                             font.pixelSize: Theme.fontSize
+                            wrapMode: Text.WordWrap
                             text: "Choose a theme and terminal background. You can change both later in Appearance."
                         }
 
-                        Rectangle {
+                        Appearance.TerminalPreview {
                             visible: !panel.welcome
-                            Layout.fillWidth: true
-                            implicitHeight: 146
-                            color: Theme.bg
-                            clip: true
-                            Image {
-                                anchors.fill: parent
-                                source: "../wallpapers/windows-black.jpg"
-                                fillMode: Image.PreserveAspectCrop
-                                sourceSize.width: 900
-                            }
-                            Rectangle {
-                                anchors.centerIn: parent
-                                width: parent.width * 0.76
-                                height: 96
-                                radius: Theme.radius
-                                color: Qt.alpha(Theme.bg, panel.surfaceMode === "opaque" ? 1 : panel.surfaceMode === "glassy" ? 0.76 : 0.88)
-                                border.color: Theme.borderFocus
-                                Column {
-                                    x: 14
-                                    y: 13
-                                    spacing: 6
-                                    Label { font.family: Theme.fontMono; text: "~  ls" }
-                                    Label { font.family: Theme.fontMono; text: "Downloads   Projects"; color: Theme.fgMuted }
-                                    Label { font.family: Theme.fontMono; text: "~  ▍" }
-                                }
-                            }
+                            surfaceMode: panel.surfaceMode
                         }
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Repeater {
-                                model: store.presets.slice(0,3)
-                                Controls.Button {
-                                    id: swatch
-                                    required property var modelData
-                                    required property int index
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: 1
-                                    implicitHeight: 42
-                                    Accessible.name: modelData.label
-                                    hoverEnabled: true
-                                    readonly property bool selected: store.activeThemeId === modelData.id
-                                    background: Rectangle {
-                                        color: ["#101010","#222325","#f5f5f3"][swatch.index]
-                                        radius: Theme.radiusControl
-                                        border.color: swatch.selected || swatch.visualFocus ? Theme.fg : swatch.hovered ? Theme.fgMuted : "transparent"
-                                    }
-                                    contentItem: Label {
-                                        text: swatch.modelData.label + (swatch.selected ? "  ✓" : "")
-                                        horizontalAlignment: Text.AlignHCenter
-                                        verticalAlignment: Text.AlignVCenter
-                                        color: swatch.index === 2 ? "#181818" : "#f1f1f1"
-                                    }
-                                    onClicked: store.applyPreset(modelData.id)
-                                }
-                            }
+                        Appearance.ThemeSwatches {
+                            presets: settingsStore.presets.slice(0, 3)
+                            activeThemeId: settingsStore.activeThemeId
+                            onSelected: id => settingsStore.applyPreset(id)
                         }
 
                         Ui.LabeledSegmentedControl {
@@ -281,30 +202,9 @@ PanelWindow {
                             onSelected: id => panel.appearance(id)
                         }
 
-                        ColumnLayout {
+                        Appearance.WelcomeExtras {
                             visible: panel.welcome
-                            Layout.fillWidth: true
-                            Label { text: "Weather  ·  Optional"; color: Theme.fgMuted }
-                            CityPicker { weather: panel.weather }
-                        }
-
-                        Rule { visible: panel.welcome }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            visible: panel.welcome
-                            spacing: 10
-                            Repeater {
-                                model: [["Open terminal", "Super+Enter"], ["Open apps", "Super+Space"],
-                                        ["Command palette", "Super+Alt+Space"], ["Search clipboard", "Super+Ctrl+V"],
-                                        ["All shortcuts", "Super+K"]]
-                                RowLayout {
-                                    required property var modelData
-                                    Layout.fillWidth: true
-                                    Label { text: parent.modelData[0]; Layout.fillWidth: true }
-                                    Label { text: parent.modelData[1]; color: Theme.fgMuted; font.family: Theme.fontMono }
-                                }
-                            }
+                            weather: panel.weather
                         }
 
                         Ui.Button {
@@ -314,118 +214,25 @@ PanelWindow {
                             text: panel.advanced ? "Hide adjustments" : "More themes, spacing and motion…"
                             onClicked: panel.advanced = !panel.advanced
                         }
-                        ColumnLayout {
+
+                        Appearance.AdvancedAdjustments {
+                            id: advancedControls
                             visible: !panel.welcome && panel.advanced
-                            Layout.fillWidth: true
-                            spacing: 14
-
-                            Ui.LabeledSegmentedControl {
-                                title: "Additional themes"
-                                items: store.presets.slice(3)
-                                activeId: store.activeThemeId
-                                onSelected: id => store.applyPreset(id)
-                            }
-                            Ui.LabeledSegmentedControl {
-                                title: "Density"
-                                items: store.layoutPresets
-                                activeId: store.activeLayoutId
-                                onSelected: id => store.applyLayoutPreset(id)
-                            }
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 2
-                                Ui.SettingsStepperRow {
-                                    labelText: "Text size"
-                                    value: Theme.fontSize
-                                    minimum: 11
-                                    maximum: 16
-                                    onDecrement: store.stepFontSize(-1)
-                                    onIncrement: store.stepFontSize(1)
-                                }
-                                Ui.SettingsStepperRow {
-                                    labelText: "Control corners"
-                                    value: Theme.radiusControl
-                                    minimum: 0
-                                    maximum: 12
-                                    onDecrement: store.stepCornerRadius(-1)
-                                    onIncrement: store.stepCornerRadius(1)
-                                }
-                                Ui.SettingsStepperRow {
-                                    labelText: "Window gaps"
-                                    value: Theme.gap
-                                    minimum: 0
-                                    maximum: 16
-                                    onDecrement: store.stepGaps(-1)
-                                    onIncrement: store.stepGaps(1)
-                                }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 8
-                                Ui.LabeledSegmentedControl {
-                                    title: "Motion"
-                                    items: [{id: "0", label: "Off"}, {id: "120", label: "120"}, {id: "320", label: "320"}]
-                                    activeId: durationInput.activeFocus ? durationInput.text : String(Theme.motionMs)
-                                    onSelected: id => store.setMotion(Number(id))
-                                }
-                                Rectangle {
-                                    Layout.alignment: Qt.AlignBottom
-                                    implicitHeight: Math.max(34, Theme.fontSize + 20)
-                                    implicitWidth: 92
-                                    color: "transparent"
-                                    radius: Theme.radiusControl
-                                    border.color: durationInput.activeFocus ? Theme.fgMuted : Theme.border
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.margins: 8
-                                        spacing: 4
-                                        TextInput {
-                                            id: durationInput
-                                            Layout.fillWidth: true
-                                            Accessible.name: "Custom motion duration in milliseconds"
-                                            inputMethodHints: Qt.ImhDigitsOnly
-                                            font.family: Theme.fontSans
-                                            font.pixelSize: Theme.sizeSm
-                                            text: String(Theme.motionMs)
-                                            color: Theme.fg
-                                            selectionColor: Theme.selection
-                                            selectedTextColor: Theme.fg
-                                            horizontalAlignment: TextInput.AlignRight
-                                            activeFocusOnTab: true
-                                            selectByMouse: true
-                                            clip: true
-                                            validator: RegularExpressionValidator { regularExpression: /[0-9]{1,6}/ }
-                                            onEditingFinished: {
-                                                if (acceptableInput) store.setMotion(Number(text))
-                                            }
-                                            Keys.onEscapePressed: {
-                                                text = Qt.binding(() => String(Theme.motionMs))
-                                                closeButton.forceActiveFocus(Qt.OtherFocusReason)
-                                            }
-                                            onActiveFocusChanged: {
-                                                if (activeFocus) selectAll()
-                                                else if (!acceptableInput) text = Qt.binding(() => String(Theme.motionMs))
-                                            }
-                                        }
-                                        Label { text: "ms"; color: Theme.fgMuted }
-                                    }
-                                }
-                            }
-
+                            store: settingsStore
+                            onFocusClose: closeButton.forceActiveFocus(Qt.OtherFocusReason)
                         }
                     }
                 }
 
-                Label {
-                    visible: store.statusText !== ""
+                Ui.Label {
+                    visible: settingsStore.statusText !== ""
                     Layout.fillWidth: true
                     Layout.leftMargin: 20
                     Layout.rightMargin: 20
                     Layout.bottomMargin: 12
                     color: Theme.danger
-                    text: store.statusText
+                    wrapMode: Text.WordWrap
+                    text: settingsStore.statusText
                 }
 
                 RowLayout {

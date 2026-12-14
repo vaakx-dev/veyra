@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
@@ -21,9 +22,7 @@ ShellRoot {
         color: Theme.bg
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
-        Steps.OnboardingState {
-            id: wizard
-        }
+        Steps.OnboardingState { id: wizard }
 
         Steps.OnboardingRunner {
             id: runner
@@ -31,11 +30,8 @@ ShellRoot {
         }
 
         function focusStep(step) {
-            if (step === 3) {
-                stepAccount.focusPrimary()
-            } else {
-                rootScope.forceActiveFocus()
-            }
+            if (step === 3) stepAccount.focusPrimary()
+            else rootScope.forceActiveFocus()
         }
 
         function setStep(step) {
@@ -43,7 +39,7 @@ ShellRoot {
             if (wizard.currentStep === 1 && wizard.wifiNetworks.length === 0 && !wizard.wifiScanning) {
                 runner.scanWifi()
             }
-            Qt.callLater(function() { focusStep(wizard.currentStep) })
+            Qt.callLater(function() { win.focusStep(wizard.currentStep) })
         }
 
         function goNext() {
@@ -53,7 +49,7 @@ ShellRoot {
                 return
             }
             if (!wizard.canProceedFromStep(wizard.currentStep)) return
-            setStep(wizard.currentStep + 1)
+            win.setStep(wizard.currentStep + 1)
         }
 
         function goBack() {
@@ -61,16 +57,14 @@ ShellRoot {
                 wizard.installState = "review"
                 wizard.installError = ""
                 wizard.showLogs = false
-                Qt.callLater(function() { focusStep(wizard.currentStep) })
+                Qt.callLater(function() { win.focusStep(wizard.currentStep) })
                 return
             }
             if (wizard.installState !== "review") return
-            if (wizard.currentStep > 0) setStep(wizard.currentStep - 1)
+            if (wizard.currentStep > 0) win.setStep(wizard.currentStep - 1)
         }
 
-        Component.onCompleted: {
-            runner.runProbe()
-        }
+        Component.onCompleted: runner.runProbe()
 
         FocusScope {
             id: rootScope
@@ -107,9 +101,7 @@ ShellRoot {
                     spacing: 0
 
                     Steps.OnboardingHeader {
-                        stepNames: wizard.stepNames
-                        currentStep: wizard.currentStep
-                        installState: wizard.installState
+                        setup: wizard
                         onStepSelected: function(step) { win.setStep(step) }
                     }
 
@@ -120,108 +112,42 @@ ShellRoot {
 
                         Steps.WelcomeStep {
                             visible: wizard.currentStep === 0
-                            cpuSummary: wizard.cpuSummary
-                            gpuSummary: wizard.gpuSummary
-                            firmwareSummary: wizard.firmwareSummary
-                            formFactorSummary: wizard.formFactorSummary
-                            probeError: wizard.probeError
+                            setup: wizard
                             onBeginClicked: win.goNext()
                         }
 
                         Steps.NetworkStep {
                             visible: wizard.currentStep === 1
-                            networkOnline: wizard.networkOnline
-                            networkType: wizard.networkType
-                            networkSsid: wizard.networkSsid
-                            wifiScanning: wizard.wifiScanning
-                            wifiConnecting: wizard.wifiConnecting
-                            wifiStatusMessage: wizard.wifiStatusMessage
-                            wifiStatusError: wizard.wifiStatusError
-                            wifiNetworks: wizard.wifiNetworks
-                            selectedSsid: wizard.selectedSsid
-                            wifiPassword: wizard.wifiPassword
+                            setup: wizard
                             onRefreshRequested: runner.scanWifi()
-                            onSsidSelected: function(ssid) { wizard.selectedSsid = ssid }
-                            onWifiPasswordEdited: function(pw) { wizard.wifiPassword = pw }
                             onConnectRequested: function(ssid, pw) { runner.connectWifi(ssid, pw) }
                         }
 
                         Steps.DiskStep {
                             visible: wizard.currentStep === 2
-                            diskMode: wizard.diskMode
-                            disks: wizard.disks
-                            partitions: wizard.partitions
-                            selectedDisk: wizard.selectedDisk
-                            selectedEfi: wizard.selectedEfi
-                            selectedRoot: wizard.selectedRoot
-                            onDiskModeSelected: function(mode) { wizard.diskMode = mode }
-                            onDiskSelected: function(path) { wizard.selectedDisk = path }
-                            onEfiSelected: function(path) { wizard.selectedEfi = path }
-                            onRootSelected: function(path) { wizard.selectedRoot = path }
+                            setup: wizard
                         }
 
                         Steps.AccountStep {
                             id: stepAccount
                             visible: wizard.currentStep === 3
-                            hostnameValue: wizard.hostnameValue
-                            usernameValue: wizard.usernameValue
-                            passwordValue: wizard.passwordValue
-                            confirmPasswordValue: wizard.confirmPasswordValue
-                            timezoneValue: wizard.timezoneValue
-                            timezoneFilter: wizard.timezoneFilter
-                            filteredTimezones: wizard.filteredTimezones()
-                            keymapValue: wizard.keymapValue
-                            keymaps: wizard.keymaps
-                            hostnameInvalid: wizard.hostnameInvalid()
-                            usernameInvalid: wizard.usernameInvalid()
-                            passwordMismatch: wizard.passwordMismatch()
-                            canProceed: wizard.canProceedFromStep(3)
-                            onHostnameEdited: function(v) { wizard.hostnameValue = v }
-                            onUsernameEdited: function(v) { wizard.usernameValue = v }
-                            onPasswordEdited: function(v) { wizard.passwordValue = v }
-                            onConfirmPasswordEdited: function(v) { wizard.confirmPasswordValue = v }
-                            onTimezoneFilterEdited: function(v) { wizard.timezoneFilter = v }
-                            onTimezoneSelected: function(v) { wizard.timezoneValue = v }
-                            onTopTimezoneRequested: wizard.selectTopTimezone()
-                            onKeymapSelected: function(v) { wizard.keymapValue = v }
+                            setup: wizard
                             onSubmitRequested: win.goNext()
                         }
 
                         Steps.AppsStep {
                             visible: wizard.currentStep === 4
-                            appCatalog: wizard.appCatalog
-                            selectedApps: wizard.selectedApps
-                            onToggleAppRequested: function(id) { wizard.toggleApp(id) }
+                            setup: wizard
                         }
 
                         Steps.InstallStep {
                             visible: wizard.currentStep === 5
-                            installState: wizard.installState
-                            installPercent: wizard.installPercent
-                            installError: wizard.installError
-                            installSteps: wizard.installSteps
-                            installWarnings: wizard.installWarnings
-                            installLogs: wizard.installLogs
-                            showLogs: wizard.showLogs
-                            diskMode: wizard.diskMode
-                            selectedDisk: wizard.selectedDisk
-                            selectedEfi: wizard.selectedEfi
-                            selectedRoot: wizard.selectedRoot
-                            usernameValue: wizard.usernameValue
-                            hostnameValue: wizard.hostnameValue
-                            timezoneValue: wizard.timezoneValue
-                            keymapValue: wizard.keymapValue
-                            selectedApps: wizard.selectedApps
-                            onToggleLogsRequested: wizard.showLogs = !wizard.showLogs
+                            setup: wizard
                         }
                     }
 
                     Steps.OnboardingFooter {
-                        currentStep: wizard.currentStep
-                        installState: wizard.installState
-                        networkOnline: wizard.networkOnline
-                        canProceedCurrent: wizard.canProceedFromStep(wizard.currentStep)
-                        canStartInstall: wizard.canProceedFromStep(2) && wizard.canProceedFromStep(3)
+                        setup: wizard
                         onBackClicked: win.goBack()
                         onNextClicked: win.goNext()
                         onInstallClicked: runner.startInstall()

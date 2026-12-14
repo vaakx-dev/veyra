@@ -146,6 +146,8 @@ ShellRoot {
         onTriggerLock: lockscreen.lock()
     }
 
+    EdgeSwitch {}
+
     WifiPopover {
         id: wifiPopover
         onOpenChanged: if (wifiPopover.open) root.activatePanel(wifiPopover)

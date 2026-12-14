@@ -18,12 +18,9 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: 6
 
-    Text {
+    Label {
         visible: control.title.length > 0
         text: control.title
-        color: Theme.fg
-        font.family: Theme.fontSans
-        font.pixelSize: Theme.sizeSm
         font.weight: Font.Medium
     }
 
@@ -34,6 +31,7 @@ ColumnLayout {
         color: control.track
         readonly property int idx: control.items.findIndex(item => item.id === control.activeId)
         readonly property real pitch: (width - 3) / Math.max(1, control.items.length)
+
         Rectangle {
             id: indicator
             visible: parent.idx >= 0
@@ -83,15 +81,13 @@ ColumnLayout {
                         color: !choice.selected && choice.hovered ? Theme.highlight : "transparent"
                         border.width: choice.visualFocus ? 1 : 0
                         border.color: Theme.fgMuted
-
                     }
-                    contentItem: Text {
+
+                    contentItem: Label {
                         text: choice.text
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
-                        color: choice.selected || choice.hovered ? Theme.fg : Theme.fgMuted
-                        font.family: Theme.fontSans
-                        font.pixelSize: Theme.sizeSm
+                        muted: !(choice.selected || choice.hovered)
                         font.weight: choice.selected ? Font.Medium : Font.Normal
                         elide: Text.ElideRight
                     }

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import shlex
 import sys
-from typing import Callable
+from typing import Any, Callable
 
 from cli.paths import format_command, split_dry_run
 from cli.snapshot import create_snapshot
@@ -20,6 +20,57 @@ def parse_int_option(flag: str, raw: str) -> int:
         return int(raw)
     except ValueError as exc:
         raise space_manager.SpaceValidationError(f"{flag} expects an integer, got '{raw}'.") from exc
+
+
+def _parse_args(
+    tokens: list[str],
+    usage: str,
+    *,
+    flags: tuple[str, ...] = (),
+    options: tuple[str, ...] = (),
+    min_pos: int = 1,
+    max_pos: int | None = 1,
+) -> tuple[list[str], dict[str, Any]] | None:
+    parsed: dict[str, Any] = {name: False for name in flags}
+    positionals: list[str] = []
+    idx = 0
+    while idx < len(tokens):
+        token = tokens[idx]
+        if token in flags:
+            parsed[token] = True
+            idx += 1
+        elif token in options:
+            if idx + 1 >= len(tokens):
+                print(f"Missing value for {token}", file=sys.stderr)
+                return None
+            parsed[token] = tokens[idx + 1]
+            idx += 2
+        elif token.startswith("-"):
+            print(f"Unknown option: {token}", file=sys.stderr)
+            return None
+        else:
+            positionals.append(token)
+            idx += 1
+    if len(positionals) < min_pos or (max_pos is not None and len(positionals) > max_pos):
+        print(usage, file=sys.stderr)
+        return None
+    return positionals, parsed
+
+
+def _format_plan(entry: dict[str, Any]) -> str:
+    return f"{format_env_prefix(entry['env'])} {format_command(entry['command'])}"
+
+
+def _print_start_plan(plan: dict[str, Any]) -> None:
+    print(_format_plan(plan["compositor"]))
+    print(_format_plan(plan["wayvnc"]))
+
+
+def _finish_bridge(result: dict[str, Any], dry_run: bool) -> int:
+    if dry_run:
+        print(_format_plan(result))
+        return 0
+    return int(result.get("returncode", 0))
 
 
 def _space_list(rest: list[str]) -> int:
@@ -48,50 +99,20 @@ def _space_list(rest: list[str]) -> int:
 
 
 def _space_create(rest: list[str]) -> int:
-    width = space_manager.DEFAULT_WIDTH
-    height = space_manager.DEFAULT_HEIGHT
-    start = False
-    dry_run = False
-    positionals: list[str] = []
-    idx = 0
-    while idx < len(rest):
-        token = rest[idx]
-        if token == "--width":
-            if idx + 1 >= len(rest):
-                print("Missing value for --width", file=sys.stderr)
-                return 1
-            width = parse_int_option("--width", rest[idx + 1])
-            idx += 2
-        elif token == "--height":
-            if idx + 1 >= len(rest):
-                print("Missing value for --height", file=sys.stderr)
-                return 1
-            height = parse_int_option("--height", rest[idx + 1])
-            idx += 2
-        elif token == "--start":
-            start = True
-            idx += 1
-        elif token == "--dry-run":
-            dry_run = True
-            idx += 1
-        elif token.startswith("-"):
-            print(f"Unknown option: {token}", file=sys.stderr)
-            return 1
-        else:
-            positionals.append(token)
-            idx += 1
-    if len(positionals) != 1:
-        print(
-            "Usage: veyra space create <name> [--width W] [--height H] [--start] [--dry-run]",
-            file=sys.stderr,
-        )
+    parsed = _parse_args(
+        rest,
+        "Usage: veyra space create <name> [--width W] [--height H] [--start] [--dry-run]",
+        flags=("--start", "--dry-run"),
+        options=("--width", "--height"),
+    )
+    if parsed is None:
         return 1
+    positionals, opts = parsed
+    width = parse_int_option("--width", opts["--width"]) if "--width" in opts else space_manager.DEFAULT_WIDTH
+    height = parse_int_option("--height", opts["--height"]) if "--height" in opts else space_manager.DEFAULT_HEIGHT
+    dry_run = opts["--dry-run"]
     result = space_manager.create_space(
-        positionals[0],
-        width=width,
-        height=height,
-        start=start,
-        dry_run=dry_run,
+        positionals[0], width=width, height=height, start=opts["--start"], dry_run=dry_run
     )
     space = result["space"]
     if dry_run:
@@ -100,10 +121,7 @@ def _space_create(rest: list[str]) -> int:
             f"({space['wayland_display']}, {space['width']}x{space['height']})"
         )
         if "start_plan" in result:
-            comp = result["start_plan"]["compositor"]
-            vnc = result["start_plan"]["wayvnc"]
-            print(f"{format_env_prefix(comp['env'])} {format_command(comp['command'])}")
-            print(f"{format_env_prefix(vnc['env'])} {format_command(vnc['command'])}")
+            _print_start_plan(result["start_plan"])
         return 0
     print(
         f"Created space '{space['name']}' "
@@ -113,33 +131,22 @@ def _space_create(rest: list[str]) -> int:
 
 
 def _space_start(rest: list[str]) -> int:
-    take_snapshot = False
-    dry_run = False
-    positionals: list[str] = []
-    for token in rest:
-        if token == "--snapshot":
-            take_snapshot = True
-        elif token == "--dry-run":
-            dry_run = True
-        elif token.startswith("-"):
-            print(f"Unknown option: {token}", file=sys.stderr)
-            return 1
-        else:
-            positionals.append(token)
-    if len(positionals) != 1:
-        print("Usage: veyra space start <name> [--snapshot] [--dry-run]", file=sys.stderr)
+    parsed = _parse_args(
+        rest,
+        "Usage: veyra space start <name> [--snapshot] [--dry-run]",
+        flags=("--snapshot", "--dry-run"),
+    )
+    if parsed is None:
         return 1
-    space_name = positionals[0]
+    (space_name,), opts = parsed
+    take_snapshot, dry_run = opts["--snapshot"], opts["--dry-run"]
     if dry_run:
         result = space_manager.start_space(space_name, dry_run=True)
         if take_snapshot:
             rc = create_snapshot(f"veyra-space:{space_name}", config_name="root", dry_run=True)
             if rc != 0:
                 return rc
-        comp = result["compositor"]
-        vnc = result["wayvnc"]
-        print(f"{format_env_prefix(comp['env'])} {format_command(comp['command'])}")
-        print(f"{format_env_prefix(vnc['env'])} {format_command(vnc['command'])}")
+        _print_start_plan(result)
         return 0
     if take_snapshot:
         space_manager.get_space(space_name)
@@ -149,19 +156,17 @@ def _space_start(rest: list[str]) -> int:
     result = space_manager.start_space(space_name, dry_run=False)
     space = result["space"]
     state_label = "already running" if result.get("already_running") else "started"
-    print(
-        f"Space '{space['name']}' {state_label} "
-        f"(pid={space['pid']}, WAYLAND_DISPLAY={space['wayland_display']})"
-    )
+    print(f"Space '{space['name']}' {state_label} (pid={space['pid']}, WAYLAND_DISPLAY={space['wayland_display']})")
     return 0
 
 
 def _space_stop(rest: list[str]) -> int:
-    remaining, dry_run = split_dry_run(rest)
-    if len(remaining) != 1 or remaining[0].startswith("-"):
-        print("Usage: veyra space stop <name> [--dry-run]", file=sys.stderr)
+    parsed = _parse_args(rest, "Usage: veyra space stop <name> [--dry-run]", flags=("--dry-run",))
+    if parsed is None:
         return 1
-    result = space_manager.stop_space(remaining[0], dry_run=dry_run)
+    (name,), opts = parsed
+    dry_run = opts["--dry-run"]
+    result = space_manager.stop_space(name, dry_run=dry_run)
     space = result["space"]
     if dry_run:
         print(f"[dry-run] stop space '{space['name']}' (pids={result['pids']})")
@@ -171,23 +176,16 @@ def _space_stop(rest: list[str]) -> int:
 
 
 def _space_destroy(rest: list[str]) -> int:
-    force = False
-    dry_run = False
-    positionals: list[str] = []
-    for token in rest:
-        if token == "--force":
-            force = True
-        elif token == "--dry-run":
-            dry_run = True
-        elif token.startswith("-"):
-            print(f"Unknown option: {token}", file=sys.stderr)
-            return 1
-        else:
-            positionals.append(token)
-    if len(positionals) != 1:
-        print("Usage: veyra space destroy <name> [--force] [--dry-run]", file=sys.stderr)
+    parsed = _parse_args(
+        rest,
+        "Usage: veyra space destroy <name> [--force] [--dry-run]",
+        flags=("--force", "--dry-run"),
+    )
+    if parsed is None:
         return 1
-    result = space_manager.destroy_space(positionals[0], force=force, dry_run=dry_run)
+    (name,), opts = parsed
+    dry_run = opts["--dry-run"]
+    result = space_manager.destroy_space(name, force=opts["--force"], dry_run=dry_run)
     if dry_run:
         print(f"[dry-run] destroy space '{result['space']['name']}' ({result['state_path']})")
         return 0
@@ -196,23 +194,16 @@ def _space_destroy(rest: list[str]) -> int:
 
 
 def _space_attach(rest: list[str]) -> int:
-    fullscreen = False
-    dry_run = False
-    positionals: list[str] = []
-    for token in rest:
-        if token == "--fullscreen":
-            fullscreen = True
-        elif token == "--dry-run":
-            dry_run = True
-        elif token.startswith("-"):
-            print(f"Unknown option: {token}", file=sys.stderr)
-            return 1
-        else:
-            positionals.append(token)
-    if len(positionals) != 1:
-        print("Usage: veyra space attach <name> [--fullscreen] [--dry-run]", file=sys.stderr)
+    parsed = _parse_args(
+        rest,
+        "Usage: veyra space attach <name> [--fullscreen] [--dry-run]",
+        flags=("--fullscreen", "--dry-run"),
+    )
+    if parsed is None:
         return 1
-    result = space_bridge.attach_space(positionals[0], fullscreen=fullscreen, dry_run=dry_run)
+    (name,), opts = parsed
+    dry_run = opts["--dry-run"]
+    result = space_bridge.attach_space(name, fullscreen=opts["--fullscreen"], dry_run=dry_run)
     if dry_run:
         print(format_command(result["command"]))
         return 0
@@ -220,88 +211,66 @@ def _space_attach(rest: list[str]) -> int:
 
 
 def _space_exec(rest: list[str]) -> int:
-    dry_run = False
+    usage = "Usage: veyra space exec <name> -- <cmd...> [--dry-run]"
     if "--" in rest:
         sep = rest.index("--")
-        head = rest[:sep]
+        head, dry_run = split_dry_run(rest[:sep])
         tail = list(rest[sep + 1 :])
-        head, head_dry = split_dry_run(head)
-        dry_run = head_dry
         if tail and tail[-1] == "--dry-run":
             dry_run = True
             tail = tail[:-1]
         if len(head) != 1 or not tail:
-            print("Usage: veyra space exec <name> -- <cmd...> [--dry-run]", file=sys.stderr)
+            print(usage, file=sys.stderr)
             return 1
-        name = head[0]
-        cmd = tail
+        name, cmd = head[0], tail
     else:
         remaining, dry_run = split_dry_run(rest)
         if len(remaining) < 2:
-            print("Usage: veyra space exec <name> -- <cmd...> [--dry-run]", file=sys.stderr)
+            print(usage, file=sys.stderr)
             return 1
-        name = remaining[0]
-        cmd = remaining[1:]
-    result = space_bridge.exec_in_space(name, cmd, dry_run=dry_run)
-    if dry_run:
-        print(f"{format_env_prefix(result['env'])} {format_command(result['command'])}")
-        return 0
-    return int(result.get("returncode", 0))
+        name, cmd = remaining[0], remaining[1:]
+    return _finish_bridge(space_bridge.exec_in_space(name, cmd, dry_run=dry_run), dry_run)
 
 
 def _space_screenshot(rest: list[str]) -> int:
-    remaining, dry_run = split_dry_run(rest)
-    if not remaining or len(remaining) > 2 or any(tok.startswith("-") for tok in remaining):
-        print("Usage: veyra space screenshot <name> [output] [--dry-run]", file=sys.stderr)
+    parsed = _parse_args(
+        rest,
+        "Usage: veyra space screenshot <name> [output] [--dry-run]",
+        flags=("--dry-run",),
+        min_pos=1,
+        max_pos=2,
+    )
+    if parsed is None:
         return 1
-    output = remaining[1] if len(remaining) == 2 else None
-    result = space_bridge.screenshot_space(remaining[0], output_path=output, dry_run=dry_run)
-    if dry_run:
-        print(f"{format_env_prefix(result['env'])} {format_command(result['command'])}")
-        return 0
-    if result.get("returncode", 0) == 0:
+    positionals, opts = parsed
+    dry_run = opts["--dry-run"]
+    output = positionals[1] if len(positionals) == 2 else None
+    result = space_bridge.screenshot_space(positionals[0], output_path=output, dry_run=dry_run)
+    if not dry_run and result.get("returncode", 0) == 0:
         print(result["output"])
-    return int(result.get("returncode", 0))
+    return _finish_bridge(result, dry_run)
 
 
 def _space_input(rest: list[str]) -> int:
     remaining, dry_run = split_dry_run(rest)
     if len(remaining) < 2:
-        print(
-            "Usage: veyra space input <name> <type|key|move|click> [args...] [--dry-run]",
-            file=sys.stderr,
-        )
+        print("Usage: veyra space input <name> <type|key|move|click> [args...] [--dry-run]", file=sys.stderr)
         return 1
-    result = space_bridge.input_space(
-        remaining[0],
-        remaining[1],
-        remaining[2:],
-        dry_run=dry_run,
-    )
-    if dry_run:
-        print(f"{format_env_prefix(result['env'])} {format_command(result['command'])}")
-        return 0
-    return int(result.get("returncode", 0))
+    result = space_bridge.input_space(remaining[0], remaining[1], remaining[2:], dry_run=dry_run)
+    return _finish_bridge(result, dry_run)
 
 
 def _space_clipboard(rest: list[str]) -> int:
     remaining, dry_run = split_dry_run(rest)
     if len(remaining) < 2:
-        print(
-            "Usage: veyra space clipboard <name> <get|set> [text] [--dry-run]",
-            file=sys.stderr,
-        )
+        print("Usage: veyra space clipboard <name> <get|set> [text] [--dry-run]", file=sys.stderr)
         return 1
-    name = remaining[0]
-    mode = remaining[1]
+    name, mode = remaining[0], remaining[1]
     text = " ".join(remaining[2:]) if len(remaining) > 2 else None
     result = space_bridge.clipboard_space(name, mode, text=text, dry_run=dry_run)
-    if dry_run:
-        print(f"{format_env_prefix(result['env'])} {format_command(result['command'])}")
-        return 0
-    if mode == "get" and result.get("text"):
+    if not dry_run and mode == "get" and result.get("text"):
         sys.stdout.write(result["text"])
-    return int(result.get("returncode", 0))
+    return _finish_bridge(result, dry_run)
 
 
 _SPACE_ACTIONS: dict[str, Callable[[list[str]], int]] = {

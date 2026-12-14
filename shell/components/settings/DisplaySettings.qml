@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import "../config"
+import "../../config"
 
 Item {
     id: display
@@ -25,6 +25,7 @@ Item {
         if (rotationName.endsWith("90") || rotationName.endsWith("270")) sides.reverse()
         return sides.join(" × ") + " workspace"
     }
+
     function select(i) {
         index = i
         if (!current) return
@@ -32,19 +33,23 @@ Item {
         mode = current.mode
         rotationName = current.transform
     }
+
     function refresh() {
         if (!busy && !probe.running) probe.running = true
     }
+
     function preview() {
         if (!changed || busy) return
         error = ""
         trial.command = ["python", helper, Config.userDir, current.name, percent, mode, rotationName]
         trial.running = true
     }
+
     function answer(keep) {
         if (busy) trial.write(keep ? "keep\n" : "revert\n")
         seconds = 0
     }
+
     Process {
         id: probe
         command: ["python", display.helper]
@@ -54,10 +59,13 @@ Item {
                     const name = display.current?.name
                     display.outputs = JSON.parse(text)
                     display.select(Math.max(0, display.outputs.findIndex(o => o.name === name)))
-                } catch (_) { display.outputs = [] }
+                } catch (_) {
+                    display.outputs = []
+                }
             }
         }
     }
+
     Process {
         id: trial
         stdinEnabled: true
@@ -70,6 +78,7 @@ Item {
             Qt.callLater(display.refresh)
         }
     }
+
     Timer {
         interval: 1000
         running: display.seconds > 0

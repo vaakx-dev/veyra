@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "JsonConfig.js" as JsonConfig
 import "Source.js" as Source
 
 Singleton {
@@ -58,36 +59,19 @@ Singleton {
     }
 
     function expandHome(path) {
-        if (!path) return ""
-        if (path === "~") return homeDir
-        if (path.indexOf("~/") === 0) return homeDir + path.slice(1)
-        return path
+        return JsonConfig.expandHome(path, homeDir)
     }
 
     function nested(section, key, fallback) {
-        return (data && data[section] && data[section][key] !== undefined && data[section][key] !== null)
-            ? data[section][key]
-            : fallback
+        return JsonConfig.nestedKeys(data, section, [key], fallback)
     }
 
     function mergeSection(a, b) {
-        const out = Object.assign({}, a || {})
-        if (!b || typeof b !== "object") return out
-        const keys = Object.keys(b)
-        for (let i = 0; i < keys.length; i++) {
-            const k = keys[i]
-            const v = b[k]
-            if (v !== null && v !== undefined && typeof v === "object" && !Array.isArray(v)) {
-                out[k] = mergeSection(out[k], v)
-            } else if (v !== undefined) {
-                out[k] = v
-            }
-        }
-        return out
+        return JsonConfig.mergeSection(a, b)
     }
 
     function rebuild() {
-        data = mergeSection(baseData, userData)
+        data = JsonConfig.mergeSection(baseData, userData)
     }
 
     function reload() {
@@ -95,22 +79,22 @@ Singleton {
         userFile.reload()
     }
 
+    function applyFile(isUser, raw) {
+        const label = isUser ? "Config: failed to parse user config.json" : "Config: failed to parse default config.json"
+        const parsed = JsonConfig.parseJsonObject(raw, label)
+        if (parsed === null) return
+        if (isUser) userData = parsed
+        else baseData = parsed
+        rebuild()
+    }
+
     FileView {
         id: baseFile
         path: cfg.defaultPath
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                const raw = text()
-                const parsed = raw && raw.trim().length > 0 ? JSON.parse(raw) : {}
-                cfg.baseData = (parsed && typeof parsed === "object") ? parsed : {}
-                cfg.rebuild()
-            } catch (e) {
-                console.warn("Config: failed to parse default config.json:", e)
-            }
-        }
-        onLoadFailed: function(error) {
+        onLoaded: cfg.applyFile(false, text())
+        onLoadFailed: {
             cfg.baseData = ({})
             cfg.rebuild()
         }
@@ -122,17 +106,8 @@ Singleton {
         watchChanges: true
         printErrors: false
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                const raw = text()
-                const parsed = raw && raw.trim().length > 0 ? JSON.parse(raw) : {}
-                cfg.userData = (parsed && typeof parsed === "object") ? parsed : {}
-                cfg.rebuild()
-            } catch (e) {
-                console.warn("Config: failed to parse user config.json:", e)
-            }
-        }
-        onLoadFailed: function(error) {
+        onLoaded: cfg.applyFile(true, text())
+        onLoadFailed: {
             cfg.userData = ({})
             cfg.rebuild()
         }

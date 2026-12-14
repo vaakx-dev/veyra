@@ -26,18 +26,18 @@ Rectangle {
         anchors.centerIn: parent
         spacing: 6
 
-        Text {
+        Label {
             visible: badge.label.length > 0
             text: badge.label
-            color: Theme.fgSubtle
-            font.family: Theme.fontMono
+            subtle: true
+            mono: true
             font.pixelSize: badge.fontSize
         }
 
-        Text {
+        Label {
             text: badge.text
             color: badge.textColor
-            font.family: badge.mono ? Theme.fontMono : Theme.fontSans
+            mono: badge.mono
             font.pixelSize: badge.fontSize
             font.weight: badge.label.length > 0 ? Font.Medium : Font.Normal
         }

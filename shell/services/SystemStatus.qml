@@ -1,41 +1,21 @@
 import QtQuick
-import "../config"
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
 import Quickshell.Services.UPower
+import "../config"
 
 Scope {
     id: status
-    signal batteryWarning()
-    readonly property bool low: liveBattery && !pluggedIn && batteryPercent <= Config.nested("power","threshold",20)
-    readonly property bool saving: low && Config.nested("power","autoSaver",false)
-    readonly property string policy: Config.nested("power",pluggedIn ? "pluggedIn" : "onBattery","Keep current")
-    property int previousMode: -1
-    onLowChanged: if (low && Config.nested("power","warning",false)) batteryWarning()
-    onSavingChanged: policyTimer.restart()
-    onPolicyChanged: policyTimer.restart()
-    onPluggedInChanged: policyTimer.restart()
-    onLiveBatteryChanged: policyTimer.restart()
-    Timer {
-        id: policyTimer
-        interval: 350
-        onTriggered: {
-            if (!status.liveBattery || Quickshell.env("VEYRA_SPACE")) return
-            if (status.saving) {
-                if (status.previousMode<0) status.previousMode=PowerProfiles.profile
-                PowerProfiles.profile=PowerProfile.PowerSaver
-                return
-            }
-            const modes={"Power saver":PowerProfile.PowerSaver,Balanced:PowerProfile.Balanced}
-            if (PowerProfiles.hasPerformanceProfile) modes.Performance=PowerProfile.Performance
-            const next=modes[status.policy] ?? status.previousMode
-            if (next>=0) PowerProfiles.profile=next
-            status.previousMode=-1
-        }
-    }
 
-    property string _clockTime: Qt.formatTime(new Date(), Config.nested("bar","clock12",false) ? "h:mm AP" : "HH:mm")
+    signal batteryWarning()
+
+    readonly property bool low: liveBattery && !pluggedIn && batteryPercent <= Config.nested("power", "threshold", 20)
+    readonly property bool saving: low && Config.nested("power", "autoSaver", false)
+    readonly property string policy: Config.nested("power", pluggedIn ? "pluggedIn" : "onBattery", "Keep current")
+    property int previousMode: -1
+
+    property string _clockTime: formatClock()
     property int _runningSpaceCount: 0
     property int _volumeLevel: -1
     property bool _volumeMuted: false
@@ -51,10 +31,11 @@ Scope {
 
     readonly property string clockTime: _clockTime
     readonly property int runningSpaceCount: _runningSpaceCount
-    readonly property int volumeLevel: pwReady ? Math.max(0, Math.min(100, Math.round(pwSink.audio.volume * 100))) : _volumeLevel
+    readonly property int volumeLevel: pwReady ? clampPercent(Math.round(pwSink.audio.volume * 100)) : _volumeLevel
     readonly property bool volumeMuted: pwReady ? !!pwSink.audio.muted : _volumeMuted
     readonly property bool networkOnline: _networkOnline
     readonly property bool networkKnown: _networkKnown
+
     readonly property var battery: UPower.displayDevice
     readonly property bool liveBattery: !!battery && battery.ready && battery.isPresent && battery.isLaptopBattery
     readonly property bool hasBattery: liveBattery || _hasBattery
@@ -72,6 +53,39 @@ Scope {
         : "On battery"
     readonly property string batteryEstimate: liveBattery ? estimateTime(battery) : ""
 
+    onLowChanged: if (low && Config.nested("power", "warning", false)) batteryWarning()
+    onSavingChanged: policyTimer.restart()
+    onPolicyChanged: policyTimer.restart()
+    onPluggedInChanged: policyTimer.restart()
+    onLiveBatteryChanged: policyTimer.restart()
+
+    Component.onCompleted: {
+        statusProc.running = true
+        spacesProc.running = true
+    }
+
+    function clampPercent(value) {
+        return Math.max(0, Math.min(100, value))
+    }
+
+    function formatClock() {
+        return Qt.formatTime(new Date(), Config.nested("bar", "clock12", false) ? "h:mm AP" : "HH:mm")
+    }
+
+    function applyPowerPolicy() {
+        if (!liveBattery || Quickshell.env("VEYRA_SPACE")) return
+        if (saving) {
+            if (previousMode < 0) previousMode = PowerProfiles.profile
+            PowerProfiles.profile = PowerProfile.PowerSaver
+            return
+        }
+        const modes = {"Power saver": PowerProfile.PowerSaver, Balanced: PowerProfile.Balanced}
+        if (PowerProfiles.hasPerformanceProfile) modes.Performance = PowerProfile.Performance
+        const next = modes[policy] ?? previousMode
+        if (next >= 0) PowerProfiles.profile = next
+        previousMode = -1
+    }
+
     function estimateTime(device) {
         const charging = device.state === UPowerDeviceState.Charging
         if (!charging && device.state !== UPowerDeviceState.Discharging) return ""
@@ -88,39 +102,55 @@ Scope {
         return "About " + duration + (charging ? " until full" : " remaining")
     }
 
-    PwObjectTracker {
-        objects: Pipewire.defaultAudioSink ? [Pipewire.defaultAudioSink] : []
-    }
-
     function applyVolume(pct, muted) {
-        if (pct !== undefined && pct !== null && !isNaN(pct)) {
-            _volumeLevel = Math.max(0, Math.min(100, Math.round(pct)))
-        }
+        if (pct !== undefined && pct !== null && !isNaN(pct)) _volumeLevel = clampPercent(Math.round(pct))
         _volumeMuted = !!muted
     }
 
     function parseVolumeOutput(raw) {
         const trimmed = (raw || "").trim()
-        if (trimmed.length === 0) return false
-        const isMuted = trimmed.indexOf("MUTED") !== -1
+        if (!trimmed.length) return false
         const match = trimmed.match(/([0-9]+(?:\.[0-9]+)?)/)
         if (!match) return false
         const ratio = Math.max(0, Math.min(1, parseFloat(match[1])))
-        applyVolume(Math.round(ratio * 100), isMuted)
+        applyVolume(Math.round(ratio * 100), trimmed.indexOf("MUTED") !== -1)
         return true
     }
 
-    function refreshVolume() {
-        if (pwReady) return
-        if (!volumeProc.running) {
-            volumeProc.running = true
+    function parseStatusLine(line) {
+        const s = (line || "").trim()
+        if (s.indexOf("VOL:") === 0) {
+            const parts = s.split(":")
+            const parsed = parseInt(parts[1], 10)
+            _volumeLevel = isNaN(parsed) ? -1 : clampPercent(parsed)
+            _volumeMuted = parts[2] === "1"
+        } else if (s.indexOf("NET:") === 0) {
+            const val = s.slice(4)
+            _networkKnown = val.length > 0
+            networkType = val
+            _networkOnline = val.length > 0 && val !== "offline"
+        } else if (s.indexOf("BAT:") === 0) {
+            const rest = s.slice(4)
+            if (rest === "NONE") {
+                _hasBattery = false
+                _batteryPercent = 0
+                _batteryCharging = false
+            } else {
+                const parts = rest.split(":")
+                const pct = parseInt(parts[0], 10)
+                _hasBattery = true
+                _batteryPercent = isNaN(pct) ? 0 : clampPercent(pct)
+                _batteryCharging = parts[1] === "Charging"
+            }
         }
     }
 
+    function refreshVolume() {
+        if (!pwReady && !volumeProc.running) volumeProc.running = true
+    }
+
     function refreshNetwork() {
-        if (!statusProc.running) {
-            statusProc.running = true
-        }
+        if (!statusProc.running) statusProc.running = true
     }
 
     function toggleMute() {
@@ -132,18 +162,21 @@ Scope {
         muteProc.running = true
     }
 
-    Component.onCompleted: {
-        statusProc.running = true
-        spacesProc.running = true
+    PwObjectTracker {
+        objects: Pipewire.defaultAudioSink ? [Pipewire.defaultAudioSink] : []
+    }
+
+    Timer {
+        id: policyTimer
+        interval: 350
+        onTriggered: status.applyPowerPolicy()
     }
 
     Timer {
         interval: 1000
         running: true
         repeat: true
-        onTriggered: {
-            status._clockTime = Qt.formatTime(new Date(), Config.nested("bar","clock12",false) ? "h:mm AP" : "HH:mm")
-        }
+        onTriggered: status._clockTime = status.formatClock()
     }
 
     Timer {
@@ -160,21 +193,13 @@ Scope {
     Process {
         id: volumeProc
         command: ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                status.parseVolumeOutput(text)
-            }
-        }
+        stdout: StdioCollector { onStreamFinished: status.parseVolumeOutput(text) }
     }
 
     Process {
         id: muteProc
         command: ["sh", "-c", "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle && wpctl get-volume @DEFAULT_AUDIO_SINK@"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                status.parseVolumeOutput(text)
-            }
-        }
+        stdout: StdioCollector { onStreamFinished: status.parseVolumeOutput(text) }
     }
 
     Process {
@@ -185,13 +210,7 @@ Scope {
                 try {
                     const parsed = JSON.parse(text)
                     if (Array.isArray(parsed)) {
-                        let runningCount = 0
-                        for (let i = 0; i < parsed.length; i++) {
-                            if (parsed[i] && parsed[i].status === "running") {
-                                runningCount += 1
-                            }
-                        }
-                        status._runningSpaceCount = runningCount
+                        status._runningSpaceCount = parsed.filter(item => item && item.status === "running").length
                     }
                 } catch (e) {}
             }
@@ -230,34 +249,6 @@ Scope {
             "  printf 'BAT:%s:%s\\n' \"$cap\" \"$st\"; " +
             "else echo 'BAT:NONE'; fi"
         ]
-        stdout: SplitParser {
-            onRead: function(line) {
-                const s = (line || "").trim()
-                if (s.indexOf("VOL:") === 0) {
-                    const parts = s.split(":")
-                    const parsed = parseInt(parts[1], 10)
-                    status._volumeLevel = isNaN(parsed) ? -1 : Math.max(0, Math.min(100, parsed))
-                    status._volumeMuted = parts[2] === "1"
-                } else if (s.indexOf("NET:") === 0) {
-                    const val = s.slice(4)
-                    status._networkKnown = val.length > 0
-                    status.networkType = val
-                    status._networkOnline = val.length > 0 && val !== "offline"
-                } else if (s.indexOf("BAT:") === 0) {
-                    const rest = s.slice(4)
-                    if (rest === "NONE") {
-                        status._hasBattery = false
-                        status._batteryPercent = 0
-                        status._batteryCharging = false
-                    } else {
-                        const parts = rest.split(":")
-                        const pct = parseInt(parts[0], 10)
-                        status._hasBattery = true
-                        status._batteryPercent = isNaN(pct) ? 0 : Math.max(0, Math.min(100, pct))
-                        status._batteryCharging = (parts[1] === "Charging")
-                    }
-                }
-            }
-        }
+        stdout: SplitParser { onRead: line => status.parseStatusLine(line) }
     }
 }

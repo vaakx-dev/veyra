@@ -10,6 +10,11 @@ except ImportError:
 from installer.disk_probe import list_candidate_disks
 from installer.hardware import HardwareProfile, detect_hardware
 from installer.network import probe_network
+from installer.tui_common import (
+    InstallRunnerFn,
+    build_initial_wizard_state,
+    build_wizard_config,
+)
 from installer.tui_curses_steps import (
     step_account,
     step_apps,
@@ -18,7 +23,6 @@ from installer.tui_curses_steps import (
     step_review,
     step_welcome,
 )
-from installer.tui_plain import InstallRunnerFn
 
 
 class _CursesWizard:
@@ -41,34 +45,7 @@ class _CursesWizard:
         self.status_message = ""
         self.step = 0
         self.total_steps = 6
-
-        default_disk = self.disks[0]["path"] if self.disks else "/dev/nvme0n1"
-        default_efi = "/dev/nvme0n1p1"
-        default_root = "/dev/nvme0n1p5"
-        if self.disks and self.disks[0].get("partitions"):
-            parts = self.disks[0]["partitions"]
-            vfat_parts = [p for p in parts if str(p.get("fstype", "")).lower() in ("vfat", "fat32")]
-            if vfat_parts:
-                default_efi = vfat_parts[0]["path"]
-            elif parts:
-                default_efi = parts[0]["path"]
-            if len(parts) > 1:
-                default_root = parts[-1]["path"]
-
-        self.state: dict[str, Any] = {
-            "mode": "dual-boot",
-            "target_disk": default_disk,
-            "efi_partition": default_efi,
-            "root_partition": default_root,
-            "hostname": "veyra",
-            "username": "veyra",
-            "password": "",
-            "password_confirm": "",
-            "timezone": "UTC",
-            "locale": "en_US.UTF-8",
-            "keymap": "us",
-            "apps": set(),
-        }
+        self.state = build_initial_wizard_state(self.disks)
 
     def _safe_addstr(self, y: int, x: int, text: str, attr: int = 0) -> None:
         max_y, max_x = self.stdscr.getmaxyx()
@@ -139,21 +116,32 @@ class _CursesWizard:
             curses.curs_set(0)
 
     def _build_config(self) -> dict[str, Any]:
-        selected_apps = [app["id"] for app in self.catalog if app["id"] in self.state["apps"]]
-        mode = self.state["mode"]
-        return {
-            "mode": mode,
-            "target_disk": self.state["target_disk"] if mode == "full-disk" else "",
-            "efi_partition": self.state["efi_partition"] if mode == "dual-boot" else "",
-            "root_partition": self.state["root_partition"] if mode == "dual-boot" else "",
-            "hostname": self.state["hostname"],
-            "username": self.state["username"],
-            "password": self.state["password"],
-            "timezone": self.state["timezone"],
-            "locale": self.state["locale"],
-            "keymap": self.state["keymap"],
-            "apps": selected_apps,
-        }
+        return build_wizard_config(self.state, self.catalog)
+
+    def _draw_progress(
+        self,
+        current_idx: int,
+        total: int,
+        current_label: str,
+        logs: list[str],
+        error_msg: str,
+        finished: bool,
+    ) -> None:
+        y, x, h, w = self._frame(
+            "Installing Veyra Linux",
+            "Press any key to exit" if finished else "Please wait...",
+        )
+        bar_w = max(10, w - 12)
+        filled = int(bar_w * (current_idx / max(1, total)))
+        bar = "[" + "#" * filled + "-" * (bar_w - filled) + f"] {current_idx}/{total}"
+        self._safe_addstr(y, x, bar[:w], curses.A_BOLD)
+        self._safe_addstr(y + 1, x, current_label[:w])
+        if error_msg:
+            self._safe_addstr(y + 2, x, f"ERROR: {error_msg}"[:w], curses.A_REVERSE)
+        log_rows = max(1, h - 4)
+        for idx, line in enumerate(logs[-log_rows:]):
+            self._safe_addstr(y + 3 + idx, x, line[:w], curses.A_DIM)
+        self.stdscr.refresh()
 
     def _run_live_progress(self, config: dict[str, Any]) -> None:
         if self.install_runner is None:
@@ -162,26 +150,7 @@ class _CursesWizard:
         current_label = "Starting installation..."
         current_idx = 0
         total = 8
-        finished = False
         error_msg = ""
-
-        def draw() -> None:
-            y, x, h, w = self._frame(
-                "Installing Veyra Linux",
-                "Press any key to exit" if finished else "Please wait...",
-            )
-            bar_w = max(10, w - 12)
-            filled = int(bar_w * (current_idx / max(1, total)))
-            bar = "[" + "#" * filled + "-" * (bar_w - filled) + f"] {current_idx}/{total}"
-            self._safe_addstr(y, x, bar[:w], curses.A_BOLD)
-            self._safe_addstr(y + 1, x, current_label[:w])
-            if error_msg:
-                self._safe_addstr(y + 2, x, f"ERROR: {error_msg}"[:w], curses.A_REVERSE)
-            log_top = y + 3
-            log_rows = max(1, h - 4)
-            for idx, line in enumerate(logs[-log_rows:]):
-                self._safe_addstr(log_top + idx, x, line[:w], curses.A_DIM)
-            self.stdscr.refresh()
 
         def on_event(event: dict[str, Any]) -> None:
             nonlocal current_label, current_idx, total, error_msg
@@ -202,45 +171,35 @@ class _CursesWizard:
             elif etype == "error":
                 error_msg = str(event.get("message", "Installation failed"))
                 logs.append(f"ERROR: {error_msg}")
-            draw()
+            self._draw_progress(current_idx, total, current_label, logs, error_msg, False)
 
-        draw()
+        self._draw_progress(current_idx, total, current_label, logs, error_msg, False)
         try:
             self.install_runner(config, on_event)
         except Exception as exc:
             error_msg = str(exc)
             logs.append(f"ERROR: {error_msg}")
-        finished = True
-        draw()
+        self._draw_progress(current_idx, total, current_label, logs, error_msg, True)
         self.stdscr.getch()
 
     def run(self) -> dict[str, Any] | None:
         curses.curs_set(0)
         self.stdscr.keypad(True)
-        steps = [
-            step_welcome,
-            step_network,
-            step_disk,
-            step_account,
-            step_apps,
-        ]
+        steps = [step_welcome, step_network, step_disk, step_account, step_apps]
         while True:
             if self.step < len(steps):
                 action = steps[self.step](self)
                 if action == -1:
                     return None
-                if action == -2:
-                    self.step = max(0, self.step - 1)
-                else:
-                    self.step += 1
-            else:
-                action, config = step_review(self)
-                if action == -1:
-                    return None
-                if action == -2:
-                    self.step = len(steps) - 1
-                else:
-                    return config
+                self.step = max(0, self.step - 1) if action == -2 else self.step + 1
+                continue
+            action, config = step_review(self)
+            if action == -1:
+                return None
+            if action == -2:
+                self.step = len(steps) - 1
+                continue
+            return config
 
 
 def run_curses_wizard(
@@ -254,13 +213,12 @@ def run_curses_wizard(
     detected = hardware or detect_hardware()
 
     def _entry(stdscr: Any) -> dict[str, Any] | None:
-        wizard = _CursesWizard(
+        return _CursesWizard(
             stdscr=stdscr,
             catalog=catalog,
             hardware=detected,
             dry_run=dry_run,
             install_runner=install_runner,
-        )
-        return wizard.run()
+        ).run()
 
     return curses.wrapper(_entry)

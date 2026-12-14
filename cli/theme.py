@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import subprocess
@@ -9,19 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from cli.paths import (
-    DEFAULT_CONFIG_DIR,
-    atomic_write_json,
     atomic_write_text,
-    deep_merge,
     load_resolved,
-    load_user_override,
-    parse_typed_value,
-    set_nested_key,
     split_dry_run,
     user_config_dir,
     xdg_config_home,
 )
-
+from cli.settings_cli import dispatch_settings_cli, merge_override
 
 GENERATED_THEME_FILES: tuple[str, ...] = ("ghostty-theme", "niri-theme.kdl", "fish-theme.fish")
 
@@ -177,83 +170,44 @@ def sync_theme_files(*, dry_run: bool = False) -> list[Path]:
     return written
 
 
+def _load_theme_presets() -> dict[str, dict[str, Any]]:
+    from cli.theme_presets import THEME_PRESETS
+
+    return THEME_PRESETS
+
+
+def _apply_theme_preset(preset_name: str, preset: dict[str, Any]) -> None:
+    target = merge_override("theme.json", preset)
+    sync_theme_files()
+    print(f"Applied preset '{preset_name}' to {target}")
+
+
+def _cmd_theme_sync(rest: list[str]) -> int:
+    remaining, dry_run = split_dry_run(rest)
+    if remaining:
+        print("Usage: veyra theme sync [--dry-run]", file=sys.stderr)
+        return 1
+    written = sync_theme_files(dry_run=dry_run)
+    prefix = "[dry-run] sync" if dry_run else "Synced"
+    for path in written:
+        print(f"{prefix} {path}")
+    return 0
+
+
 def cmd_theme(args: list[str]) -> int:
-    action = args[0] if args else "show"
-
-    if action == "show":
-        print(json.dumps(load_resolved("theme.json"), indent=2))
-        return 0
-
-    if action == "path":
-        print(f"default: {DEFAULT_CONFIG_DIR / 'theme.json'}")
-        print(f"user:    {user_config_dir() / 'theme.json'}")
-        return 0
-
-    if action in ("preset", "presets"):
-        from cli.theme_presets import THEME_PRESETS
-
-    if action == "presets":
-        for preset_id, preset in THEME_PRESETS.items():
-            print(f"{preset_id:<18} {preset['mode']:<8} {preset['name']}")
-        return 0
-
-    if action == "preset":
-        if len(args) < 2:
-            print("Usage: veyra theme preset <name>", file=sys.stderr)
-            return 1
-        preset_name = args[1]
-        preset = THEME_PRESETS.get(preset_name)
-        if not preset:
-            available = ", ".join(THEME_PRESETS)
-            print(f"Unknown preset: {preset_name} (available: {available})", file=sys.stderr)
-            return 1
-        existing = load_user_override("theme.json")
-        updated = deep_merge(existing, preset)
-        target = user_config_dir() / "theme.json"
-        atomic_write_json(target, updated)
-        sync_theme_files()
-        print(f"Applied preset '{preset_name}' to {target}")
-        return 0
-
-    if action == "set":
-        if len(args) < 3:
-            print("Usage: veyra theme set <dot.key> <value>", file=sys.stderr)
-            return 1
-        key = args[1]
-        value = parse_typed_value(args[2])
-        existing = load_user_override("theme.json")
-        try:
-            updated = set_nested_key(existing, key, value)
-        except ValueError as exc:
-            print(str(exc), file=sys.stderr)
-            return 1
-        target = user_config_dir() / "theme.json"
-        atomic_write_json(target, updated)
-        print(f"Set {key} = {value!r} in {target}")
-        return 0
-
-    if action == "reset":
-        target = user_config_dir() / "theme.json"
-        if target.exists():
-            target.unlink()
-        sync_theme_files()
-        print(f"Reset theme overrides ({target})")
-        return 0
-
-    if action == "sync":
-        remaining, dry_run = split_dry_run(args[1:])
-        if remaining:
-            print("Usage: veyra theme sync [--dry-run]", file=sys.stderr)
-            return 1
-        written = sync_theme_files(dry_run=dry_run)
-        prefix = "[dry-run] sync" if dry_run else "Synced"
-        for path in written:
-            print(f"{prefix} {path}")
-        return 0
-
-    print(
-        "Usage: veyra theme [show | path | presets | preset <name> | "
-        "set <dot.key> <value> | reset | sync]",
-        file=sys.stderr,
+    return dispatch_settings_cli(
+        "theme",
+        "theme.json",
+        args,
+        presets_loader=_load_theme_presets,
+        format_preset=lambda preset_id, preset: f"{preset_id:<18} {preset['mode']:<8} {preset['name']}",
+        apply_preset=_apply_theme_preset,
+        preset_usage="Usage: veyra theme preset <name>",
+        unknown_preset_label="Unknown preset",
+        usage_text=(
+            "Usage: veyra theme [show | path | presets | preset <name> | "
+            "set <dot.key> <value> | reset | sync]"
+        ),
+        on_reset=sync_theme_files,
+        extra_actions={"sync": _cmd_theme_sync},
     )
-    return 1

@@ -3,10 +3,10 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
-import Quickshell.Io
 import Quickshell.Wayland
 import "../config"
 import "../ui" as Ui
+import "./spaces" as Spaces
 
 PanelWindow {
     id: switcher
@@ -14,12 +14,12 @@ PanelWindow {
     signal spaceSelected(string name)
 
     property bool open: false
-    property var spaces: []
-    property string errorText: ""
+    property alias spaces: service.spaces
+    property alias errorText: service.errorText
     property string pendingDelete: ""
-    property string pendingCreate: ""
-    readonly property bool busy: actionProc.running
-    readonly property string cli: Config.cliPath || "veyra"
+    property alias pendingCreate: service.pendingCreate
+    readonly property bool busy: service.busy
+    readonly property string cli: service.cli
 
     function toggle() {
         open = !open
@@ -31,18 +31,13 @@ PanelWindow {
     }
 
     function refreshSpaces() {
-        if (!listProc.running && !busy) listProc.running = true
+        service.refresh()
     }
 
     function runSpaceAction(action, name) {
         if (busy) return
-        errorText = ""
         pendingDelete = ""
-        pendingCreate = action === "create" ? name : ""
-        const args = [cli, "space", action, name]
-        if (action === "destroy") args.push("--force")
-        actionProc.command = args
-        actionProc.running = true
+        service.runAction(action, name)
         createInput.inputItem.forceActiveFocus()
     }
 
@@ -52,7 +47,7 @@ PanelWindow {
     }
 
     function attachToSpace(name) {
-        Quickshell.execDetached([cli, "space", "attach", name])
+        service.attach(name)
         spaceSelected(name)
         open = false
     }
@@ -65,46 +60,12 @@ PanelWindow {
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-    Timer {
-        interval: 3000
-        running: switcher.open
-        repeat: true
-        onTriggered: switcher.refreshSpaces()
-    }
-
-    Process {
-        id: listProc
-        command: [switcher.cli, "space", "list", "--json"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                try {
-                    const parsed = JSON.parse(text)
-                    if (!Array.isArray(parsed)) throw new Error("Invalid spaces list")
-                    if (JSON.stringify(parsed) !== JSON.stringify(switcher.spaces)) {
-                        switcher.pendingDelete = ""
-                        switcher.spaces = parsed
-                    }
-                    listError.visible = false
-                } catch (e) {
-                    listError.visible = true
-                }
-            }
-        }
-    }
-
-    Process {
-        id: actionProc
-        stderr: StdioCollector {
-            onStreamFinished: {
-                if (text.trim()) switcher.errorText = text.trim()
-            }
-        }
-        onExited: function(code, status) {
-            if (code === 0 && switcher.pendingCreate && switcher.pendingCreate === createInput.text.trim())
-                createInput.text = ""
-            if (code !== 0 && !switcher.errorText) switcher.errorText = "The space could not be updated."
-            switcher.pendingCreate = ""
-            Qt.callLater(switcher.refreshSpaces)
+    Spaces.SpaceService {
+        id: service
+        active: switcher.open
+        onListChanged: switcher.pendingDelete = ""
+        onSpaceCreated: name => {
+            if (name === createInput.text.trim()) createInput.text = ""
         }
     }
 
@@ -149,26 +110,25 @@ PanelWindow {
             RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: 3
-                Text {
+
+                Ui.Label {
                     Layout.fillWidth: true
                     text: "Agent spaces"
-                    color: Theme.fg
-                    font.family: Theme.fontSans
                     font.pixelSize: Theme.sizeLg
                     font.weight: Theme.weightSemibold
                     elide: Text.ElideRight
                 }
-                Text {
+
+                Ui.Label {
                     text: switcher.busy ? "Updating…" : "Esc"
-                    color: Theme.fgMuted
-                    font.family: Theme.fontSans
-                    font.pixelSize: Theme.sizeSm
+                    muted: true
                 }
             }
 
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
+
                 Ui.TextField {
                     id: createInput
                     Layout.fillWidth: true
@@ -181,6 +141,7 @@ PanelWindow {
                         switcher.pendingDelete = ""
                     }
                 }
+
                 Ui.Button {
                     variant: "primary"
                     text: "Create"
@@ -189,38 +150,30 @@ PanelWindow {
                 }
             }
 
-            Text {
-                id: listError
+            Ui.Label {
                 Layout.fillWidth: true
-                visible: false
+                visible: service.listError
                 text: "Unable to load spaces. Retrying…"
                 color: Theme.danger
-                font.family: Theme.fontSans
-                font.pixelSize: Theme.sizeSm
                 wrapMode: Text.WordWrap
             }
 
-            Text {
+            Ui.Label {
                 visible: !!switcher.errorText
                 Layout.fillWidth: true
                 text: switcher.errorText
-                textFormat: Text.PlainText
                 color: Theme.danger
-                font.family: Theme.fontSans
-                font.pixelSize: Theme.sizeSm
                 wrapMode: Text.Wrap
                 maximumLineCount: 3
                 elide: Text.ElideRight
             }
 
-            Text {
-                visible: !switcher.spaces.length && !listError.visible
+            Ui.Label {
+                visible: !switcher.spaces.length && !service.listError
                 Layout.fillWidth: true
                 Layout.leftMargin: 3
-                text: listProc.running ? "Loading spaces…" : "No spaces yet"
-                color: Theme.fgMuted
-                font.family: Theme.fontSans
-                font.pixelSize: Theme.sizeSm
+                text: service.loading ? "Loading spaces…" : "No spaces yet"
+                muted: true
             }
 
             ListView {
@@ -233,117 +186,18 @@ PanelWindow {
                 boundsBehavior: Flickable.StopAtBounds
                 spacing: Math.max(3, Theme.itemGap)
                 model: switcher.spaces
-                delegate: Rectangle {
-                    id: row
+
+                delegate: Spaces.SpaceRow {
                     required property var modelData
-                    readonly property string name: modelData.name
-                    readonly property bool running: modelData.status === "running"
-                    readonly property bool confirming: switcher.pendingDelete === name
                     width: rows.width
                     height: panel.rowHeight
-                    radius: Theme.radiusControl
-                    color: confirming ? Theme.selection : hover.hovered ? Theme.highlight : "transparent"
-                    Behavior on color { ColorAnimation { duration: Theme.motionMs } }
-                    HoverHandler { id: hover }
-                    MouseArea {
-                        anchors.fill: parent
-                        enabled: row.running && !row.confirming && !switcher.busy
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: switcher.attachToSpace(row.name)
-                    }
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 6
-                        anchors.rightMargin: 3
-                        spacing: 4
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            spacing: 2
-                            Text {
-                                Layout.fillWidth: true
-                                text: row.name
-                                textFormat: Text.PlainText
-                                color: Theme.fg
-                                font.family: Theme.fontSans
-                                font.pixelSize: Theme.fontSize
-                                font.weight: Theme.weightMedium
-                                elide: Text.ElideMiddle
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: row.confirming ? "Delete this space?" : (row.running ? "Running" : "Stopped")
-                                    + (row.modelData.width && row.modelData.height && row.width > 320
-                                       ? "  ·  " + row.modelData.width + " × " + row.modelData.height : "")
-                                color: row.confirming ? Theme.danger : Theme.fgMuted
-                                font.family: Theme.fontSans
-                                font.pixelSize: Theme.sizeSm
-                                elide: Text.ElideRight
-                            }
-                        }
-
-                        Ui.Button {
-                            visible: row.running && !row.confirming
-                            enabled: !switcher.busy
-                            text: "Attach"
-                            compact: true
-                            onClicked: switcher.attachToSpace(row.name)
-                        }
-                        Ui.Button {
-                            enabled: !switcher.busy
-                            text: row.confirming ? "Cancel" : row.running ? "Stop" : "Start"
-                            compact: true
-                            variant: row.running || row.confirming ? "ghost" : "secondary"
-                            onClicked: {
-                                if (row.confirming) switcher.pendingDelete = ""
-                                else switcher.runSpaceAction(row.running ? "stop" : "start", row.name)
-                            }
-                        }
-                        Rectangle {
-                            id: removeButton
-                            enabled: !switcher.busy
-                            activeFocusOnTab: enabled
-                            implicitWidth: row.confirming ? removeText.implicitWidth + 18 : 28
-                            implicitHeight: 28
-                            color: removeArea.containsMouse ? Theme.highlight : "transparent"
-                            radius: Theme.radiusControl
-                            border.color: activeFocus ? Theme.borderFocus : "transparent"
-                            border.width: 1
-                            Accessible.role: Accessible.Button
-                            Accessible.name: (row.confirming ? "Confirm deletion of " : "Delete ") + row.name
-                            Accessible.onPressAction: requestDelete()
-                            function requestDelete() {
-                                if (row.confirming) switcher.runSpaceAction("destroy", row.name)
-                                else switcher.pendingDelete = row.name
-                            }
-                            Keys.onReturnPressed: event => { if (!event.isAutoRepeat) requestDelete() }
-                            Keys.onEnterPressed: event => { if (!event.isAutoRepeat) requestDelete() }
-                            Keys.onSpacePressed: event => { if (!event.isAutoRepeat) requestDelete() }
-                            Text {
-                                id: removeText
-                                visible: row.confirming
-                                anchors.centerIn: parent
-                                text: "Delete"
-                                font.family: Theme.fontSans
-                                font.pixelSize: Theme.sizeSm
-                                color: Theme.danger
-                            }
-                            UiIcon {
-                                visible: !row.confirming
-                                anchors.centerIn: parent
-                                name: "actions/trash"
-                                color: removeArea.containsMouse ? Theme.danger : Theme.fgMuted
-                            }
-                            MouseArea {
-                                id: removeArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: removeButton.requestDelete()
-                            }
-                        }
-                    }
+                    space: modelData
+                    busy: switcher.busy
+                    confirming: switcher.pendingDelete === modelData.name
+                    onAttachRequested: name => switcher.attachToSpace(name)
+                    onActionRequested: (action, name) => switcher.runSpaceAction(action, name)
+                    onDeleteRequested: name => { switcher.pendingDelete = name }
+                    onDeleteCancelled: switcher.pendingDelete = ""
                 }
             }
         }

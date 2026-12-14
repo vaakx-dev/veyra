@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
@@ -7,11 +8,7 @@ import "../ui" as Ui
 Rectangle {
     id: footer
 
-    required property int currentStep
-    required property string installState
-    required property bool networkOnline
-    required property bool canProceedCurrent
-    required property bool canStartInstall
+    required property OnboardingState setup
 
     signal backClicked()
     signal nextClicked()
@@ -21,7 +18,7 @@ Rectangle {
     Layout.preferredHeight: 56
     implicitHeight: 56
     color: "transparent"
-    visible: footer.currentStep > 0
+    visible: footer.setup.currentStep > 0
 
     Rectangle {
         anchors.left: parent.left
@@ -38,7 +35,7 @@ Rectangle {
         spacing: 10
 
         Ui.Button {
-            visible: footer.installState === "review" || footer.installState === "error"
+            visible: footer.setup.installState === "review" || footer.setup.installState === "error"
             variant: "secondary"
             text: "Back"
             Layout.preferredWidth: 76
@@ -48,7 +45,7 @@ Rectangle {
         Item { Layout.fillWidth: true }
 
         Ui.Button {
-            visible: footer.currentStep === 1 && !footer.networkOnline && footer.installState === "review"
+            visible: footer.setup.currentStep === 1 && !footer.setup.networkOnline && footer.setup.installState === "review"
             variant: "subtle"
             text: "Skip"
             Layout.preferredWidth: 76
@@ -56,25 +53,25 @@ Rectangle {
         }
 
         Ui.Button {
-            visible: footer.currentStep > 0 && footer.currentStep < 5 && footer.installState === "review"
-            variant: (footer.currentStep !== 1 || footer.networkOnline) ? "primary" : "subtle"
+            visible: footer.setup.currentStep > 0 && footer.setup.currentStep < 5 && footer.setup.installState === "review"
+            variant: (footer.setup.currentStep !== 1 || footer.setup.networkOnline) ? "primary" : "subtle"
             text: "Continue"
-            enabled: footer.canProceedCurrent
+            enabled: footer.setup.canProceedFromStep(footer.setup.currentStep)
             Layout.preferredWidth: 108
             onClicked: footer.nextClicked()
         }
 
         Ui.Button {
-            visible: footer.currentStep === 5 && footer.installState === "review"
+            visible: footer.setup.currentStep === 5 && footer.setup.installState === "review"
             variant: "primary"
             text: "Install Veyra"
-            enabled: footer.canStartInstall
+            enabled: footer.setup.canProceedFromStep(2) && footer.setup.canProceedFromStep(3)
             Layout.preferredWidth: 132
             onClicked: footer.installClicked()
         }
 
         Ui.Button {
-            visible: footer.installState === "error"
+            visible: footer.setup.installState === "error"
             variant: "secondary"
             text: "Open terminal"
             Layout.preferredWidth: 112
@@ -82,7 +79,7 @@ Rectangle {
         }
 
         Ui.Button {
-            visible: footer.installState === "error"
+            visible: footer.setup.installState === "error"
             variant: "primary"
             text: "Retry"
             Layout.preferredWidth: 88
@@ -90,7 +87,7 @@ Rectangle {
         }
 
         Ui.Button {
-            visible: footer.installState === "done"
+            visible: footer.setup.installState === "done"
             variant: "primary"
             text: "Reboot now"
             Layout.preferredWidth: 120

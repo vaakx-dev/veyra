@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "JsonConfig.js" as JsonConfig
 import "Source.js" as Source
 
 Singleton {
@@ -20,8 +21,8 @@ Singleton {
     readonly property string name: (data && data.name) ? String(data.name) : "veyra-dim"
     readonly property string mode: (data && data.mode) ? String(data.mode) : "dim"
 
-    readonly property bool contrast: Config.nested("accessibility","contrast",false)
-    readonly property color bg: contrast ? (mode==="light"?"white":"black") : colorOfKeys(["bg", "frame"], "#222325")
+    readonly property bool contrast: Config.nested("accessibility", "contrast", false)
+    readonly property color bg: contrast ? (mode === "light" ? "white" : "black") : colorOfKeys(["bg", "frame"], "#222325")
     readonly property color frame: bg
     readonly property color canvas: colorOfKeys(["canvas"], "#222325")
     readonly property color surface: colorOfKeys(["surface"], "#2c2d30")
@@ -30,13 +31,13 @@ Singleton {
     readonly property color surfaceElevated: surfaceAlt
     readonly property color surfaceHover: colorOfKeys(["surfaceHover", "surfaceAlt", "raised"], "#424347")
     readonly property color border: colorOfKeys(["border"], "#434447")
-    readonly property color hairline: contrast ? (mode==="light"?"black":"white") : colorOfKeys(["hairline", "borderAlpha", "border"], "#f2f2f214")
+    readonly property color hairline: contrast ? (mode === "light" ? "black" : "white") : colorOfKeys(["hairline", "borderAlpha", "border"], "#f2f2f214")
     readonly property color borderFocus: colorOfKeys(["borderFocus"], "#797a7d")
-    readonly property color fg: contrast ? (mode==="light"?"black":"white") : colorOfKeys(["fg"], "#f1f1f1")
+    readonly property color fg: contrast ? (mode === "light" ? "black" : "white") : colorOfKeys(["fg"], "#f1f1f1")
     readonly property color onAccent: colorOfKeys(["onAccent", "accentFg"], "#161616")
     readonly property color accentFg: onAccent
-    readonly property color fgMuted: contrast ? (mode==="light"?"black":"white") : colorOfKeys(["fgMuted"], "#bdbcbe")
-    readonly property color fgSubtle: contrast ? (mode==="light"?"black":"white") : colorOfKeys(["fgSubtle"], "#a0a0a4")
+    readonly property color fgMuted: contrast ? (mode === "light" ? "black" : "white") : colorOfKeys(["fgMuted"], "#bdbcbe")
+    readonly property color fgSubtle: contrast ? (mode === "light" ? "black" : "white") : colorOfKeys(["fgSubtle"], "#a0a0a4")
     readonly property color accent: colorOfKeys(["accent"], "#eeeeec")
     readonly property color highlight: Qt.rgba(fg.r, fg.g, fg.b, 0.07)
     readonly property color selection: Qt.tint(bg, Qt.rgba(accent.r, accent.g, accent.b, 0.16))
@@ -78,18 +79,11 @@ Singleton {
     readonly property string motionEasing: nestedKeys("motion", ["easing"], "OutCubic")
 
     function expandHome(path) {
-        if (!path) return ""
-        if (path === "~") return homeDir
-        if (path.indexOf("~/") === 0) return homeDir + path.slice(1)
-        return path
+        return JsonConfig.expandHome(path, homeDir)
     }
 
     function toQmlColor(val) {
-        if (typeof val !== "string") return val
-        if (val.length === 9 && val.charAt(0) === "#") {
-            return "#" + val.slice(7, 9) + val.slice(1, 7)
-        }
-        return val
+        return JsonConfig.toQmlColor(val)
     }
 
     function colorOf(key, fallback) {
@@ -97,47 +91,23 @@ Singleton {
     }
 
     function colorOfKeys(keys, fallback) {
-        if (data && data.colors) {
-            for (let i = 0; i < keys.length; i++) {
-                const v = data.colors[keys[i]]
-                if (v !== undefined && v !== null) return toQmlColor(v)
-            }
-        }
-        return toQmlColor(fallback)
+        return JsonConfig.toQmlColor(JsonConfig.nestedKeys(data, "colors", keys, fallback))
     }
 
     function nested(section, key, fallback) {
-        return nestedKeys(section, [key], fallback)
+        return JsonConfig.nestedKeys(data, section, [key], fallback)
     }
 
     function nestedKeys(section, keys, fallback) {
-        if (data && data[section]) {
-            for (let i = 0; i < keys.length; i++) {
-                const v = data[section][keys[i]]
-                if (v !== undefined && v !== null) return v
-            }
-        }
-        return fallback
+        return JsonConfig.nestedKeys(data, section, keys, fallback)
     }
 
     function mergeSection(a, b) {
-        const out = Object.assign({}, a || {})
-        if (!b || typeof b !== "object") return out
-        const keys = Object.keys(b)
-        for (let i = 0; i < keys.length; i++) {
-            const k = keys[i]
-            const v = b[k]
-            if (v !== null && v !== undefined && typeof v === "object" && !Array.isArray(v)) {
-                out[k] = mergeSection(out[k], v)
-            } else if (v !== undefined) {
-                out[k] = v
-            }
-        }
-        return out
+        return JsonConfig.mergeSection(a, b)
     }
 
     function rebuild() {
-        data = mergeSection(baseData, userData)
+        data = JsonConfig.mergeSection(baseData, userData)
     }
 
     function reload() {
@@ -145,22 +115,22 @@ Singleton {
         userFile.reload()
     }
 
+    function applyFile(isUser, raw) {
+        const label = isUser ? "Theme: failed to parse user theme.json" : "Theme: failed to parse default theme.json"
+        const parsed = JsonConfig.parseJsonObject(raw, label)
+        if (parsed === null) return
+        if (isUser) userData = parsed
+        else baseData = parsed
+        rebuild()
+    }
+
     FileView {
         id: baseFile
         path: theme.defaultPath
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                const raw = text()
-                const parsed = raw && raw.trim().length > 0 ? JSON.parse(raw) : {}
-                theme.baseData = (parsed && typeof parsed === "object") ? parsed : {}
-                theme.rebuild()
-            } catch (e) {
-                console.warn("Theme: failed to parse default theme.json:", e)
-            }
-        }
-        onLoadFailed: function(error) {
+        onLoaded: theme.applyFile(false, text())
+        onLoadFailed: {
             theme.baseData = ({})
             theme.rebuild()
         }
@@ -172,17 +142,8 @@ Singleton {
         watchChanges: true
         printErrors: false
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                const raw = text()
-                const parsed = raw && raw.trim().length > 0 ? JSON.parse(raw) : {}
-                theme.userData = (parsed && typeof parsed === "object") ? parsed : {}
-                theme.rebuild()
-            } catch (e) {
-                console.warn("Theme: failed to parse user theme.json:", e)
-            }
-        }
-        onLoadFailed: function(error) {
+        onLoaded: theme.applyFile(true, text())
+        onLoadFailed: {
             theme.userData = ({})
             theme.rebuild()
         }

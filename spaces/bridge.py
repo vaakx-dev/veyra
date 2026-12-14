@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,18 @@ CLICK_BUTTON_CODES: dict[str, str] = {
 }
 
 
+def scoped_env_summary(space: dict[str, Any]) -> dict[str, str]:
+    return {
+        "WAYLAND_DISPLAY": str(space["wayland_display"]),
+        "GDK_BACKEND": "wayland",
+        "QT_QPA_PLATFORM": "wayland",
+        "SDL_VIDEODRIVER": "wayland",
+        "MOZ_ENABLE_WAYLAND": "1",
+        "XDG_SESSION_DESKTOP": "veyra-space",
+        "VEYRA_SPACE": str(space["name"]),
+    }
+
+
 def build_space_env(
     space: dict[str, Any],
     base_env: dict[str, str] | None = None,
@@ -36,51 +49,55 @@ def build_space_env(
     return env
 
 
-def scoped_env_summary(space: dict[str, Any]) -> dict[str, str]:
-    return {
-        "WAYLAND_DISPLAY": str(space["wayland_display"]),
-        "GDK_BACKEND": "wayland",
-        "QT_QPA_PLATFORM": "wayland",
-        "SDL_VIDEODRIVER": "wayland",
-        "MOZ_ENABLE_WAYLAND": "1",
-        "XDG_SESSION_DESKTOP": "veyra-space",
-        "VEYRA_SPACE": str(space["name"]),
-    }
-
-
 def require_running(space: dict[str, Any]) -> None:
     if space.get("status") != "running":
         raise SpaceError(f"Space '{space['name']}' is not running (run 'veyra space start {space['name']}').")
 
 
-def exec_in_space(
-    name: str,
+def _run_space_command(
+    space: dict[str, Any],
     command: list[str],
-    dry_run: bool = False,
-) -> dict[str, Any]:
+    *,
+    dry_run: bool,
+    fields: dict[str, Any] | None = None,
+    scoped: bool = True,
+    require_binary: tuple[str, str] | None = None,
+    before_run: Callable[[], None] | None = None,
+    include_command_live: bool = True,
+    **run_kwargs: Any,
+) -> tuple[dict[str, Any], subprocess.CompletedProcess[Any] | None]:
+    result: dict[str, Any] = {"space": space["name"]}
+    if scoped:
+        result["wayland_display"] = space["wayland_display"]
+    if fields:
+        result.update(fields)
+    if dry_run:
+        result["command"] = list(command)
+        if scoped:
+            result["env"] = scoped_env_summary(space)
+        result["dry_run"] = True
+        return result, None
+
+    require_running(space)
+    if require_binary and not shutil.which(require_binary[0]):
+        raise SpaceDependencyError(require_binary[1])
+    if before_run:
+        before_run()
+    env = build_space_env(space) if scoped else dict(os.environ)
+    proc = subprocess.run(command, env=env, check=False, **run_kwargs)
+    if include_command_live:
+        result["command"] = list(command)
+    result["returncode"] = proc.returncode
+    result["dry_run"] = False
+    return result, proc
+
+
+def exec_in_space(name: str, command: list[str], dry_run: bool = False) -> dict[str, Any]:
     space = get_space(name)
     if not command:
         raise SpaceValidationError("No command provided for exec.")
-
-    env = build_space_env(space)
-    if dry_run:
-        return {
-            "space": space["name"],
-            "wayland_display": space["wayland_display"],
-            "command": list(command),
-            "env": scoped_env_summary(space),
-            "dry_run": True,
-        }
-
-    require_running(space)
-    proc = subprocess.run(command, env=env, check=False)
-    return {
-        "space": space["name"],
-        "wayland_display": space["wayland_display"],
-        "command": list(command),
-        "returncode": proc.returncode,
-        "dry_run": False,
-    }
+    result, _ = _run_space_command(space, command, dry_run=dry_run)
+    return result
 
 
 def screenshot_space(
@@ -89,37 +106,17 @@ def screenshot_space(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     space = get_space(name)
-    if output_path:
-        target = Path(output_path)
-    else:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        target = Path(space["runtime_dir"]) / f"screenshot-{stamp}.png"
-
-    command = ["grim", str(target)]
-    if dry_run:
-        return {
-            "space": space["name"],
-            "wayland_display": space["wayland_display"],
-            "output": str(target),
-            "command": command,
-            "env": scoped_env_summary(space),
-            "dry_run": True,
-        }
-
-    require_running(space)
-    if not shutil.which("grim"):
-        raise SpaceDependencyError("grim not found in PATH (install grim).")
-
-    target.parent.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(command, env=build_space_env(space), check=False)
-    return {
-        "space": space["name"],
-        "wayland_display": space["wayland_display"],
-        "output": str(target),
-        "command": command,
-        "returncode": proc.returncode,
-        "dry_run": False,
-    }
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    target = Path(output_path) if output_path else Path(space["runtime_dir"]) / f"screenshot-{stamp}.png"
+    result, _ = _run_space_command(
+        space,
+        ["grim", str(target)],
+        dry_run=dry_run,
+        fields={"output": str(target)},
+        require_binary=("grim", "grim not found in PATH (install grim)."),
+        before_run=lambda: target.parent.mkdir(parents=True, exist_ok=True),
+    )
+    return result
 
 
 def build_input_command(action: str, args: list[str]) -> list[str]:
@@ -127,9 +124,8 @@ def build_input_command(action: str, args: list[str]) -> list[str]:
         if not args:
             raise SpaceValidationError("Input 'type' requires text.")
         text = " ".join(args)
-        cmd = ["wtype", "-s", "250", "-d", "10"]
-        cmd.extend(["--", text] if text.startswith("-") else [text, "-s", "80"])
-        return cmd
+        suffix = ["--", text] if text.startswith("-") else [text, "-s", "80"]
+        return ["wtype", "-s", "250", "-d", "10", *suffix]
 
     if action == "key":
         if not args:
@@ -147,60 +143,41 @@ def build_input_command(action: str, args: list[str]) -> list[str]:
         if len(args) != 2:
             raise SpaceValidationError("Input 'move' requires <x> <y> integer coordinates.")
         try:
-            x = int(args[0])
-            y = int(args[1])
+            x, y = int(args[0]), int(args[1])
         except ValueError as exc:
             raise SpaceValidationError("Input 'move' coordinates must be integers.") from exc
         return ["swaymsg", "seat", "seat0", "cursor", "set", str(x), str(y)]
 
     if action == "click":
         button = args[0].lower() if args else "left"
-        if button not in CLICK_BUTTON_CODES:
+        code = CLICK_BUTTON_CODES.get(button)
+        if not code:
             raise SpaceValidationError(
                 f"Unsupported mouse button '{button}' (expected left, right, or middle)."
             )
-        code = CLICK_BUTTON_CODES[button]
         return ["swaymsg", f"seat seat0 cursor press {code}; seat seat0 cursor release {code}"]
 
     raise SpaceValidationError(f"Unsupported input action '{action}' (expected type, key, move, or click).")
 
 
-def input_space(
-    name: str,
-    action: str,
-    args: list[str],
-    dry_run: bool = False,
-) -> dict[str, Any]:
+def input_space(name: str, action: str, args: list[str], dry_run: bool = False) -> dict[str, Any]:
     space = get_space(name)
     command = build_input_command(action, args)
     tool = command[0]
-    if not dry_run and not shutil.which(tool):
-        raise SpaceDependencyError(f"{tool} is required for {action} input.")
 
-    if dry_run:
-        return {
-            "space": space["name"],
-            "wayland_display": space["wayland_display"],
-            "action": action,
-            "tool": tool,
-            "command": command,
-            "env": scoped_env_summary(space),
-            "dry_run": True,
-        }
+    def check_sway_socket() -> None:
+        if tool == "swaymsg" and not space.get("sway_socket"):
+            raise SpaceError("Restart the space to enable private pointer input.")
 
-    require_running(space)
-    if tool == "swaymsg" and not space.get("sway_socket"):
-        raise SpaceError("Restart the space to enable private pointer input.")
-    proc = subprocess.run(command, env=build_space_env(space), check=False)
-    return {
-        "space": space["name"],
-        "wayland_display": space["wayland_display"],
-        "action": action,
-        "tool": tool,
-        "command": command,
-        "returncode": proc.returncode,
-        "dry_run": False,
-    }
+    result, _ = _run_space_command(
+        space,
+        command,
+        dry_run=dry_run,
+        fields={"action": action, "tool": tool},
+        require_binary=(tool, f"{tool} is required for {action} input."),
+        before_run=check_sway_socket,
+    )
+    return result
 
 
 def clipboard_space(
@@ -216,63 +193,29 @@ def clipboard_space(
         raise SpaceValidationError("Clipboard 'set' requires text.")
 
     command = ["wl-paste", "--no-newline"] if mode == "get" else ["wl-copy"]
-    if dry_run:
-        plan: dict[str, Any] = {
-            "space": space["name"],
-            "wayland_display": space["wayland_display"],
-            "mode": mode,
-            "command": command,
-            "env": scoped_env_summary(space),
-            "dry_run": True,
-        }
-        if mode == "set":
-            plan["text"] = text
-        return plan
+    fields: dict[str, Any] = {"mode": mode}
+    if mode == "set":
+        fields["text"] = text
+    run_kwargs: dict[str, Any] = {"capture_output": True, "text": True} if mode == "get" else {"input": text, "text": True}
 
-    require_running(space)
-    binary = command[0]
-    if not shutil.which(binary):
-        raise SpaceDependencyError(f"{binary} not found in PATH (install wl-clipboard).")
-
-    env = build_space_env(space)
-    clipboard_path = Path(space["clipboard_file"])
-
-    if mode == "get":
-        proc = subprocess.run(
-            command,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        content = proc.stdout if proc.returncode == 0 else ""
-        return {
-            "space": space["name"],
-            "wayland_display": space["wayland_display"],
-            "mode": "get",
-            "text": content,
-            "returncode": proc.returncode,
-            "dry_run": False,
-        }
-
-    proc = subprocess.run(
+    result, proc = _run_space_command(
+        space,
         command,
-        env=env,
-        input=text,
-        text=True,
-        check=False,
+        dry_run=dry_run,
+        fields=fields,
+        require_binary=(command[0], f"{command[0]} not found in PATH (install wl-clipboard)."),
+        include_command_live=False,
+        **run_kwargs,
     )
-    if proc.returncode == 0:
+    if proc is None:
+        return result
+    if mode == "get":
+        result["text"] = proc.stdout if proc.returncode == 0 else ""
+    elif proc.returncode == 0:
+        clipboard_path = Path(space["clipboard_file"])
         clipboard_path.parent.mkdir(parents=True, exist_ok=True)
         clipboard_path.write_text(text or "", encoding="utf-8")
-    return {
-        "space": space["name"],
-        "wayland_display": space["wayland_display"],
-        "mode": "set",
-        "text": text,
-        "returncode": proc.returncode,
-        "dry_run": False,
-    }
+    return result
 
 
 def detect_vnc_viewer(*, dry_run: bool) -> str:
@@ -281,11 +224,7 @@ def detect_vnc_viewer(*, dry_run: bool) -> str:
     raise SpaceDependencyError("Install tigervnc for local viewing.")
 
 
-def attach_space(
-    name: str,
-    fullscreen: bool = False,
-    dry_run: bool = False,
-) -> dict[str, Any]:
+def attach_space(name: str, fullscreen: bool = False, dry_run: bool = False) -> dict[str, Any]:
     space = get_space(name)
     viewer = detect_vnc_viewer(dry_run=dry_run)
     command = [viewer, "-SendClipboard=0", "-AcceptClipboard=0", "-SendPrimary=0", "-SetPrimary=0"]
@@ -293,28 +232,21 @@ def attach_space(
         command.append("-FullScreen")
     command.append(str(space["vnc_socket"]))
 
-    if dry_run:
-        return {
-            "space": space["name"],
+    def check_vnc_socket() -> None:
+        if not Path(space["vnc_socket"]).is_socket():
+            raise SpaceError("No private VNC socket. Restart the space.")
+
+    result, _ = _run_space_command(
+        space,
+        command,
+        dry_run=dry_run,
+        scoped=False,
+        fields={
             "viewer": viewer,
             "fullscreen": fullscreen,
             "vnc_socket": space["vnc_socket"],
             "vnc_port": space["vnc_port"],
-            "command": command,
-            "dry_run": True,
-        }
-
-    require_running(space)
-    if not Path(space["vnc_socket"]).is_socket():
-        raise SpaceError("No private VNC socket. Restart the space.")
-    proc = subprocess.run(command, env=dict(os.environ), check=False)
-    return {
-        "space": space["name"],
-        "viewer": viewer,
-        "fullscreen": fullscreen,
-        "vnc_socket": space["vnc_socket"],
-        "vnc_port": space["vnc_port"],
-        "command": command,
-        "returncode": proc.returncode,
-        "dry_run": False,
-    }
+        },
+        before_run=check_vnc_socket,
+    )
+    return result

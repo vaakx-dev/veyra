@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "../config"
@@ -6,11 +7,7 @@ import "../ui" as Ui
 Item {
     id: root
 
-    property string cpuSummary: "Detecting..."
-    property string gpuSummary: "Detecting..."
-    property string firmwareSummary: "UEFI"
-    property string formFactorSummary: "Desktop"
-    property string probeError: ""
+    required property OnboardingState setup
 
     signal beginClicked()
 
@@ -36,6 +33,7 @@ Item {
                 font.weight: Font.DemiBold
             }
         }
+
         Text {
             text: "Check your hardware, then set up your workstation."
             color: Theme.fgMuted
@@ -45,23 +43,30 @@ Item {
             Layout.fillWidth: true
             Layout.bottomMargin: 6
         }
+
         Repeater {
             model: [
-                ["Processor", root.cpuSummary], ["Graphics", root.gpuSummary],
-                ["Firmware", root.firmwareSummary], ["Device", root.formFactorSummary]
+                ["Processor", root.setup.cpuSummary],
+                ["Graphics", root.setup.gpuSummary],
+                ["Firmware", root.setup.firmwareSummary],
+                ["Device", root.setup.formFactorSummary]
             ]
+
             delegate: RowLayout {
+                id: specRow
                 required property var modelData
                 Layout.fillWidth: true
+
                 Text {
-                    text: modelData[0]
+                    text: specRow.modelData[0]
                     color: Theme.fgMuted
                     font.family: Theme.fontSans
                     font.pixelSize: Theme.sizeSm
                     Layout.preferredWidth: 100
                 }
+
                 Text {
-                    text: modelData[1]
+                    text: specRow.modelData[1]
                     color: Theme.fg
                     font.family: Theme.fontSans
                     font.pixelSize: Theme.sizeSm
@@ -70,15 +75,17 @@ Item {
                 }
             }
         }
+
         Text {
             visible: text.length > 0
-            text: root.probeError
+            text: root.setup.probeError
             color: Theme.warning
             font.family: Theme.fontSans
             font.pixelSize: Theme.sizeSm
             wrapMode: Text.Wrap
             Layout.fillWidth: true
         }
+
         Ui.Button {
             Layout.topMargin: 8
             variant: "primary"

@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "../config"
@@ -5,9 +6,7 @@ import "../config"
 Rectangle {
     id: header
 
-    required property var stepNames
-    required property int currentStep
-    required property string installState
+    required property OnboardingState setup
 
     signal stepSelected(int step)
 
@@ -36,11 +35,14 @@ Rectangle {
             spacing: 14
 
             Repeater {
-                model: header.stepNames
+                model: header.setup.stepNames
 
                 delegate: Item {
+                    id: stepItem
                     required property int index
                     required property string modelData
+                    readonly property bool isCurrent: stepItem.index === header.setup.currentStep
+                    readonly property bool isPast: stepItem.index < header.setup.currentStep
 
                     implicitWidth: stepLabel.implicitWidth
                     implicitHeight: 28
@@ -50,13 +52,11 @@ Rectangle {
                     Text {
                         id: stepLabel
                         anchors.centerIn: parent
-                        text: modelData
-                        color: index === header.currentStep
-                            ? Theme.fg
-                            : (index < header.currentStep ? Theme.fgMuted : Theme.fgSubtle)
+                        text: stepItem.modelData
+                        color: stepItem.isCurrent ? Theme.fg : (stepItem.isPast ? Theme.fgMuted : Theme.fgSubtle)
                         font.family: Theme.fontSans
                         font.pixelSize: Theme.sizeSm
-                        font.weight: index === header.currentStep ? Font.Medium : Font.Normal
+                        font.weight: stepItem.isCurrent ? Font.Medium : Font.Normal
                     }
 
                     Rectangle {
@@ -65,14 +65,14 @@ Rectangle {
                         width: parent.width
                         height: 1
                         color: Theme.fg
-                        visible: index === header.currentStep
+                        visible: stepItem.isCurrent
                     }
 
                     MouseArea {
                         anchors.fill: parent
-                        enabled: header.installState === "review" && index < header.currentStep
+                        enabled: header.setup.installState === "review" && stepItem.isPast
                         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: header.stepSelected(index)
+                        onClicked: header.stepSelected(stepItem.index)
                     }
                 }
             }

@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls.Basic as Controls
 import Quickshell
 import Quickshell.Wayland
 import "../config"
@@ -9,25 +9,29 @@ import "../ui" as Ui
 
 PanelWindow {
     id: panel
+
     required property var flow
     required property bool locked
+
     readonly property bool pending: !!flow && !flow.isCompleted && !flow.isCancelled
     readonly property bool execution: pending && flow.actionId === "org.freedesktop.policykit.exec"
     readonly property string prompt: pending ? flow.message.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,
         c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")) : ""
     readonly property bool shortened: execution && (prompt.includes(" ... ") || prompt.includes("…"))
     readonly property bool ready: pending && flow.isResponseRequired
+
     property bool open: false
     property bool authenticating: false
     property bool details: false
     property bool failed: false
 
     function later() {
-        if (response) response.clear()
+        response.setText("")
         authenticating = false
         details = false
         open = false
     }
+
     function toggle() {
         if (open || locked || !pending) later()
         else {
@@ -36,28 +40,32 @@ PanelWindow {
             card.forceActiveFocus()
         }
     }
+
     function back() {
         if (!authenticating) return later()
-        if (response) response.clear()
+        response.setText("")
         authenticating = false
         card.forceActiveFocus()
     }
+
     function submit() {
         if (!visible || locked || !ready || !authenticating || !response.text.length) return
         failed = false
         flow.submit(response.text)
-        response.clear()
+        response.setText("")
     }
+
     onFlowChanged: {
         failed = false
         later()
     }
     onLockedChanged: if (locked) later()
-    onReadyChanged: if (ready && authenticating && open) response.forceActiveFocus()
+    onReadyChanged: if (ready && authenticating && open) response.inputItem.forceActiveFocus()
+
     Connections {
         target: panel.flow
         function onAuthenticationFailed() {
-            response.clear()
+            response.setText("")
             panel.failed = true
         }
         function onAuthenticationSucceeded() { panel.later() }
@@ -71,16 +79,8 @@ PanelWindow {
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-    component Label: Text {
-        textFormat: Text.PlainText
-        color: Theme.fg
-        font.family: Theme.fontSans
-        font.pixelSize: Theme.sizeSm
-        wrapMode: Text.Wrap
-        Layout.fillWidth: true
-    }
-
     MouseArea { anchors.fill: parent; onClicked: panel.later() }
+
     Rectangle {
         id: card
         width: Math.min(366, parent.width - 16)
@@ -90,6 +90,7 @@ PanelWindow {
         color: Theme.surface
         radius: Theme.radius
         Keys.onEscapePressed: panel.back()
+
         MouseArea { anchors.fill: parent }
 
         Flickable {
@@ -101,57 +102,74 @@ PanelWindow {
             contentWidth: width
             contentHeight: content.implicitHeight
             onContentHeightChanged: returnToBounds()
+
             ColumnLayout {
                 id: content
                 width: scroll.width
                 spacing: 9
+
                 RowLayout {
+                    Layout.fillWidth: true
                     spacing: 8
+
                     UiIcon {
                         name: panel.authenticating ? "system/lock" : "system/shield"
                         color: panel.authenticating ? Theme.fgMuted : Theme.warning
                     }
-                    Label {
+
+                    Ui.Label {
+                        Layout.fillWidth: true
                         text: panel.authenticating ? "System authentication" : "Administrator request"
-                        color: Theme.fgMuted
+                        muted: true
+                        wrapMode: Text.Wrap
                     }
-                    Controls.Button {
-                        implicitWidth: 28
-                        implicitHeight: 28
-                        padding: 6
+
+                    Ui.CloseButton {
                         Accessible.name: "Later"
-                        hoverEnabled: true
                         onClicked: panel.later()
-                        contentItem: UiIcon { name: "actions/close"; color: Theme.fgMuted }
-                        background: Rectangle {
-                            radius: Theme.radiusControl
-                            color: parent.hovered ? Theme.highlight : "transparent"
-                            border.color: parent.visualFocus ? Theme.fgMuted : "transparent"
-                        }
                     }
                 }
-                Label {
+
+                Ui.Label {
+                    Layout.fillWidth: true
                     text: panel.execution ? "Run a command" : "Authorize system action"
                     font.pixelSize: Theme.sizeLg
                     font.weight: Font.DemiBold
+                    wrapMode: Text.Wrap
                 }
-                Label {
+
+                Ui.Label {
+                    Layout.fillWidth: true
                     text: panel.prompt
                     visible: text.length > 0
-                    color: Theme.fg
-                    font.pixelSize: Theme.sizeSm
+                    wrapMode: Text.Wrap
                 }
-                Label {
+
+                Ui.Label {
+                    Layout.fillWidth: true
                     visible: panel.shortened
                     text: "Polkit shortened this command. Check the full command in the requesting terminal before approving."
                     color: Theme.warning
+                    wrapMode: Text.Wrap
                 }
+
                 RowLayout {
-                    Label { text: "Authenticate as"; color: Theme.fgMuted }
-                    Label {
+                    Layout.fillWidth: true
+
+                    Ui.Label {
+                        Layout.fillWidth: true
+                        text: "Authenticate as"
+                        muted: true
+                        wrapMode: Text.Wrap
+                    }
+
+                    Ui.Label {
+                        Layout.fillWidth: true
                         horizontalAlignment: Text.AlignRight
                         text: panel.pending && panel.flow.selectedIdentity ? panel.flow.selectedIdentity.displayName : ""
+                        wrapMode: Text.Wrap
                     }
+
                     Ui.Button {
                         visible: panel.pending && panel.flow.identities.length > 1 && !panel.authenticating
                         variant: "ghost"
@@ -163,7 +181,9 @@ PanelWindow {
                         }
                     }
                 }
-                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.hairline }
+
+                Ui.Rule {}
+
                 Ui.Button {
                     visible: !panel.authenticating
                     variant: "ghost"
@@ -171,63 +191,71 @@ PanelWindow {
                     text: panel.details ? "Hide action ID" : "Show action ID"
                     onClicked: panel.details = !panel.details
                 }
-                Label {
+
+                Ui.Label {
+                    Layout.fillWidth: true
                     visible: panel.details
                     text: panel.pending ? panel.flow.actionId : ""
-                    font.family: Theme.fontMono
+                    mono: true
+                    muted: true
                     font.pixelSize: Theme.sizeXs
-                    color: Theme.fgMuted
+                    wrapMode: Text.Wrap
                 }
-                Label {
+
+                Ui.Label {
+                    Layout.fillWidth: true
                     visible: panel.authenticating && text.length > 0
                     text: !panel.pending ? "" : panel.failed ? "Authentication failed. Try again." : panel.flow.supplementaryMessage
                     color: panel.failed || (panel.pending && panel.flow.supplementaryIsError) ? Theme.danger : Theme.fgMuted
+                    wrapMode: Text.Wrap
                 }
-                Controls.TextField {
+
+                Ui.TextField {
                     id: response
                     visible: panel.authenticating && panel.ready
-                    Layout.fillWidth: true
-                    implicitHeight: 36
-                    padding: 9
-                    font.family: Theme.fontSans
-                    font.pixelSize: Theme.sizeSm
-                    color: Theme.fg
-                    placeholderTextColor: Theme.fgMuted
-                    placeholderText: panel.ready ? panel.flow.inputPrompt : ""
-                    Accessible.name: placeholderText
+                    fieldHeight: 36
+                    fontSize: Theme.sizeSm
+                    idleBorderColor: Theme.border
+                    placeholder: panel.ready ? panel.flow.inputPrompt : ""
                     echoMode: TextInput.Password
                     passwordMaskDelay: 0
                     inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
                     onAccepted: panel.submit()
-                    onActiveFocusChanged: if (activeFocus) scroll.contentY = Math.max(0, scroll.contentHeight - scroll.height)
-                    background: Rectangle {
-                        color: "transparent"
-                        radius: Theme.radiusControl
-                        border.color: response.activeFocus ? Theme.fgMuted : Theme.border
+                }
+
+                Connections {
+                    target: response.inputItem
+                    function onActiveFocusChanged() {
+                        if (response.inputItem.activeFocus) scroll.contentY = Math.max(0, scroll.contentHeight - scroll.height)
                     }
                 }
+
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 4
+
                     Ui.Button {
                         variant: "ghost"
                         text: "Deny"
                         onClicked: if (panel.pending) panel.flow.cancelAuthenticationRequest()
                     }
+
                     Item { Layout.fillWidth: true }
+
                     Ui.Button {
                         variant: "ghost"
                         text: panel.authenticating ? "Back" : "Later"
                         onClicked: panel.back()
                     }
+
                     Ui.Button {
                         variant: "primary"
                         text: !panel.authenticating ? "Continue" : panel.execution ? "Approve once" : "Authenticate"
-                        enabled: panel.pending && (!panel.authenticating || (panel.ready && response.length > 0))
+                        enabled: panel.pending && (!panel.authenticating || (panel.ready && response.text.length > 0))
                         onClicked: {
                             if (panel.authenticating) return panel.submit()
                             panel.authenticating = true
-                            if (panel.ready) response.forceActiveFocus()
+                            if (panel.ready) response.inputItem.forceActiveFocus()
                         }
                     }
                 }

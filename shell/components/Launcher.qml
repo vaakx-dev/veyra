@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import "../config"
+import "./overlays/OverlaySearch.js" as OverlaySearch
 
 PanelWindow {
     id: launcher
@@ -35,24 +36,6 @@ PanelWindow {
         if (app) app.execute()
     }
 
-    function scoreEntry(entry, q) {
-        const name = (entry.name || "").toLowerCase()
-        const generic = (entry.genericName || "").toLowerCase()
-        const comment = (entry.comment || "").toLowerCase()
-        const keywords = Array.isArray(entry.keywords)
-            ? entry.keywords.join(" ").toLowerCase()
-            : ""
-
-        if (!q) return 1
-        if (name === q) return 100
-        if (name.indexOf(q) === 0) return 80
-        if (name.indexOf(q) !== -1) return 60
-        if (generic.indexOf(q) !== -1) return 40
-        if (keywords.indexOf(q) !== -1) return 30
-        if (comment.indexOf(q) !== -1) return 20
-        return 0
-    }
-
     function refreshResults() {
         const raw = DesktopEntries.applications ? DesktopEntries.applications.values : []
         const q = query.trim().toLowerCase()
@@ -61,37 +44,26 @@ PanelWindow {
         for (let i = 0; i < raw.length; i++) {
             const entry = raw[i]
             if (!Config.appVisible(entry)) continue
-            const s = scoreEntry(entry, q)
-            if (s > 0) {
-                scored.push({ entry: entry, score: s, name: (entry.name || "").toLowerCase() })
-            }
+            const score = OverlaySearch.scoreApp(entry, q)
+            if (score > 0) scored.push({ entry: entry, score: score, name: (entry.name || "").toLowerCase() })
         }
 
         const settings = { name: "Settings", keywords: ["preferences", "displays", "system"] }
-        const score = scoreEntry(settings, q)
-        if (score > 0) scored.push({entry:settings, score, name:"settings"})
-        scored.sort(function(a, b) {
-            if (a.score !== b.score) return b.score - a.score
-            if (a.name < b.name) return -1
-            if (a.name > b.name) return 1
-            return 0
-        })
+        const settingsScore = OverlaySearch.scoreApp(settings, q)
+        if (settingsScore > 0) scored.push({ entry: settings, score: settingsScore, name: "settings" })
 
-        const out = []
-        for (let i = 0; i < scored.length; i++) {
-            const app = scored[i].entry
-            if (app === settings) {
-                out.push({label: settings.name, glyph: "system/settings", action: "settings"})
-                continue
-            }
-            out.push({
+        OverlaySearch.sortByScoreAndName(scored)
+
+        results = scored.map(row => {
+            const app = row.entry
+            if (app === settings) return { label: settings.name, glyph: "system/settings", action: "settings" }
+            return {
                 appId: app.id || "",
                 appIcon: app.icon || "",
                 label: app.name || "Unnamed",
                 category: Config.launcherShowDescriptions ? (app.genericName || app.comment || "") : ""
-            })
-        }
-        results = out
+            }
+        })
     }
 
     onQueryChanged: if (open) refreshResults()

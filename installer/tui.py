@@ -9,13 +9,9 @@ except ImportError:
     curses = None
 
 from installer.hardware import HardwareProfile
+from installer.tui_common import InputFn, InstallRunnerFn, OutputFn
 from installer.tui_curses import run_curses_wizard
-from installer.tui_plain import (
-    InputFn,
-    InstallRunnerFn,
-    OutputFn,
-    run_plain_wizard,
-)
+from installer.tui_plain import run_plain_wizard
 
 
 def run_tui_wizard(
